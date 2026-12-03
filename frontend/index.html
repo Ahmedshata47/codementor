@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CodeMentor — a programming coach that never writes code</title>
+  <meta name="description" content="A chat tutor powered by NVIDIA NIM that helps you think through programming problems and find the right built-in functions — but never writes code for you." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧭</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">🧭</div>
+        <div>
+          <h1>CodeMentor</h1>
+          <p class="tagline">Think it through — I'll never write the code for you.</p>
+        </div>
+      </div>
+      <button id="newChat" class="ghost" type="button">＋ New chat</button>
+    </header>
+
+    <main id="chat" class="chat" aria-live="polite"></main>
+
+    <div class="inputbar">
+      <div class="inputwrap">
+        <textarea id="input" rows="1"
+          placeholder="Describe the problem, paste your attempt, or ask which built-ins fit…"></textarea>
+        <button id="stop" class="stop hidden" type="button">■ Stop</button>
+        <button id="send" class="send" type="button">Send</button>
+      </div>
+      <p class="hint">Enter to send · Shift+Enter for a new line · Coaching only — code is filtered out server-side too.</p>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

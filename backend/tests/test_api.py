@@ -1,0 +1,104 @@
+"""End-to-end smoke test of the API layer with a mocked NVIDIA stream.
+
+Run from the backend/ directory:  python tests/test_api.py
+(no NVIDIA_API_KEY needed — the upstream client is monkeypatched)
+"""
+import json
+import os
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import main as backend  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+client = TestClient(backend.app)
+
+results = []
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + ((" — " + extra) if (extra and not cond) else ""))
+    results.append(cond)
+
+
+# 1. Health endpoint works without any key
+r = client.get("/api/health")
+check("health 200", r.status_code == 200, str(r.status_code))
+check("health reports key missing", r.json()["api_key_set"] is False)
+
+# 2. Missing key → clear 500 before any streaming
+os.environ.pop("NVIDIA_API_KEY", None)
+backend._client = None
+r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+check("missing key → 500", r.status_code == 500)
+check("message mentions NVIDIA_API_KEY", "NVIDIA_API_KEY" in r.json().get("detail", ""))
+
+# 3. Mocked upstream stream → full SSE pipeline, code stripped
+captured = {}
+FAKE = [
+    SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+        content=None, reasoning_content="User wants dedup. I will coach, not code. "))]),
+    SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+        content=None, reasoning_content="Plan: state the goal, name built-ins. "))]),
+    SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+        content="Use `set` for membership tests and `dict.fromkeys()` to keep order.\n\n",
+        reasoning_content=None))]),
+    SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+        content="```python\nprint('must be stripped')\n```\n\n", reasoning_content=None))]),
+    SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+        content="Then explain *why* it works in one sentence.", reasoning_content=None))]),
+    SimpleNamespace(choices=[]),  # heartbeat-style empty chunk
+]
+
+
+def fake_create(**kwargs):
+    captured.update(kwargs)
+    return iter(FAKE)
+
+
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+
+events = []
+with client.stream("POST", "/api/chat", json={"messages": [
+        {"role": "user", "content": "how do I dedupe a list?"},
+        {"role": "assistant", "content": "talk me through sets"},
+        {"role": "user", "content": "yes please"},
+]}) as r:
+    check("chat 200", r.status_code == 200)
+    check("SSE content type", r.headers["content-type"].startswith("text/event-stream"))
+    for line in r.iter_lines():
+        if line.startswith("data: "):
+            events.append(json.loads(line[6:]))
+
+content = "".join(e["text"] for e in events if e["type"] == "content")
+reasoning = "".join(e["text"] for e in events if e["type"] == "reasoning")
+
+check("reasoning streamed", reasoning.startswith("User wants dedup"), repr(reasoning[:40]))
+check("content streamed", "dict.fromkeys()" in content and "why" in content)
+check("fenced code stripped", "```" not in content and "must be stripped" not in content)
+check("placeholder injected", "removed a code block" in content)
+check("inline code kept", "`set`" in content)
+check("done last", bool(events) and events[-1]["type"] == "done")
+
+# 4. Upstream request shape: system prompt first, params match the user's snippet
+msgs = captured.get("messages", [])
+check("system prompt prepended",
+      bool(msgs) and msgs[0]["role"] == "system" and "NEVER WRITE CODE" in msgs[0]["content"])
+check("history passed through",
+      len(msgs) == 4 and msgs[-1]["content"] == "yes please")
+check("model id", captured.get("model") == backend.MODEL)
+check("streaming on", captured.get("stream") is True)
+check("thinking enabled",
+      captured.get("extra_body", {}).get("chat_template_kwargs", {}).get("enable_thinking") is True)
+
+# 5. Empty messages → 400
+r = client.post("/api/chat", json={"messages": []})
+check("empty messages → 400", r.status_code == 400)
+
+print()
+failed = sum(1 for x in results if not x)
+print(f"{len(results) - failed}/{len(results)} checks passed")
+sys.exit(1 if failed else 0)
