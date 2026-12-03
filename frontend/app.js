@@ -6,7 +6,7 @@
 // Render URL, e.g. "https://codementor-api.onrender.com".
 // Tip: you can also override it per visit with  ?api=https://your-render-url
 const BACKEND_URL =
-  new URLSearchParams(location.search).get("api") || "http://localhost:8000";
+  new URLSearchParams(location.search).get("api") || "https://codementor-api.onrender.com";:8000";
 
 const STORAGE_KEY = "codementor_history";
 
