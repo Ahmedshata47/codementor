@@ -10,28 +10,57 @@
 </head>
 <body>
   <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">🧭</div>
-        <div>
-          <h1>CodeMentor</h1>
-          <p class="tagline">Think it through — I'll never write the code for you.</p>
+    <aside id="sidebar" class="sidebar" aria-label="Chat history">
+      <div class="sidebar-head">
+        <div class="brand">
+          <div class="logo">🧭</div>
+          <div class="brand-text">
+            <h1>CodeMentor</h1>
+            <p class="tagline">Think it through</p>
+          </div>
         </div>
       </div>
-      <button id="newChat" class="ghost" type="button">＋ New chat</button>
-    </header>
 
-    <main id="chat" class="chat" aria-live="polite"></main>
+      <button id="newChat" class="new-chat" type="button">
+        <span aria-hidden="true">＋</span> New chat
+      </button>
 
-    <div class="inputbar">
-      <div class="inputwrap">
-        <textarea id="input" rows="1"
-          placeholder="Describe the problem, paste your attempt, or ask which built-ins fit…"></textarea>
-        <button id="stop" class="stop hidden" type="button">■ Stop</button>
-        <button id="send" class="send" type="button">Send</button>
+      <div class="history-block">
+        <p class="sidebar-label">Chats</p>
+        <nav id="historyList" class="history-list" aria-label="Saved chats"></nav>
       </div>
-      <p class="hint">Enter to send · Shift+Enter for a new line · Coaching only — code is filtered out server-side too.</p>
-    </div>
+
+      <div class="profile">
+        <div class="avatar" aria-hidden="true">AS</div>
+        <div class="profile-text">
+          <span class="profile-name">Ahmed Shata</span>
+          <span class="profile-role">Head of AI at IEEE CS</span>
+        </div>
+      </div>
+    </aside>
+
+    <div id="scrim" class="scrim" aria-hidden="true"></div>
+
+    <section class="workspace">
+      <header class="topbar">
+        <button id="sidebarToggle" class="icon-btn" type="button"
+          aria-label="Open chat history" aria-controls="sidebar">☰</button>
+        <div id="chatTitle" class="topbar-title">New chat</div>
+        <button id="newChatTop" class="ghost top-new-chat" type="button">＋ New chat</button>
+      </header>
+
+      <main id="chat" class="chat" aria-live="polite"></main>
+
+      <div class="inputbar">
+        <div class="inputwrap">
+          <textarea id="input" rows="1"
+            placeholder="Describe the problem, paste your attempt, or ask which built-ins fit…"></textarea>
+          <button id="stop" class="stop hidden" type="button">■ Stop</button>
+          <button id="send" class="send" type="button">Send</button>
+        </div>
+        <p class="hint">Enter to send · Shift+Enter for a new line · Coaching only — code is filtered out server-side too.</p>
+      </div>
+    </section>
   </div>
   <script src="app.js"></script>
 </body>

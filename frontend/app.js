@@ -8,7 +8,9 @@
 const BACKEND_URL =
   new URLSearchParams(location.search).get("api") || "https://codementor-api-2ors.onrender.com";
 
-const STORAGE_KEY = "codementor_history";
+const STORAGE_KEY = "codementor_conversations_v1";
+const ACTIVE_KEY = "codementor_active";
+const LEGACY_KEY = "codementor_history";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -17,8 +19,10 @@ const STARTERS = [
 ];
 
 // ── STATE ─────────────────────────────────────────────────────────────────
-let history = [];      // [{role: "user"|"assistant", content}] — sent upstream
-let controller = null; // AbortController for the in-flight request
+let conversations = [];
+let currentId = null;
+let history = [];
+let controller = null;
 let autoScroll = true;
 
 // ── ELEMENTS ──────────────────────────────────────────────────────────────
@@ -27,6 +31,12 @@ const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 const stopBtn = document.getElementById("stop");
 const newChatBtn = document.getElementById("newChat");
+const newChatTopBtn = document.getElementById("newChatTop");
+const sidebar = document.getElementById("sidebar");
+const sidebarToggle = document.getElementById("sidebarToggle");
+const scrim = document.getElementById("scrim");
+const historyList = document.getElementById("historyList");
+const chatTitle = document.getElementById("chatTitle");
 
 // ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
 // The backend strips fenced code before anything gets here, so we only need
@@ -47,7 +57,7 @@ function inlineMd(s) {
 function renderMarkdown(text) {
   const lines = escapeHtml(text).split("\n");
   const out = [];
-  let list = null; // "ul" | "ol" | null
+  let list = null;
   const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
 
   for (const raw of lines) {
@@ -128,7 +138,7 @@ function addMentorBubble() {
 
   const details = document.createElement("details");
   details.className = "thinking";
-  details.hidden = true; // shown only if the model actually reasons
+  details.hidden = true;
   details.innerHTML =
     '<summary>🧠 How the model reasoned <span class="thin-note">(code-filtered too)</span></summary>';
   const thinkBody = document.createElement("div");
@@ -160,37 +170,193 @@ function setStreaming(on) {
   if (!on) input.focus();
 }
 
-// ── PERSISTENCE ───────────────────────────────────────────────────────────
-function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(-40))); }
-  catch (_) {}
-}
-function load() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const arr = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(arr)) {
-      history = arr.filter(
-        (m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
-      );
-    }
-  } catch (_) { history = []; }
+// ── CONVERSATION STORAGE ──────────────────────────────────────────────────
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
-function restore() {
-  load();
-  if (!history.length) { showEmptyState(); return; }
+function titleFrom(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "New chat";
+  return clean.length > 46 ? clean.slice(0, 46).replace(/\s+\S*$/, "") + "…" : clean;
+}
+
+function normalizeMessages(arr) {
+  return (Array.isArray(arr) ? arr : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .map((m) => ({ role: m.role, content: m.content }));
+}
+
+function sortedConversations() {
+  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function currentConversation() {
+  return conversations.find((c) => c.id === currentId) || null;
+}
+
+function saveStore() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sortedConversations().slice(0, 50)));
+    if (currentId) localStorage.setItem(ACTIVE_KEY, currentId);
+    else localStorage.removeItem(ACTIVE_KEY);
+  } catch (_) {}
+  renderHistory();
+}
+
+function load() {
+  let raw = [];
+  try {
+    raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  } catch (_) {
+    raw = [];
+  }
+
+  conversations = (Array.isArray(raw) ? raw : [])
+    .map((c) => {
+      if (!c || typeof c !== "object") return null;
+      const messages = normalizeMessages(c.messages);
+      if (!messages.length) return null;
+      return {
+        id: typeof c.id === "string" && c.id ? c.id : uid(),
+        title: typeof c.title === "string" && c.title.trim() ? c.title : titleFrom(messages[0].content),
+        messages,
+        createdAt: Number(c.createdAt) || Date.now(),
+        updatedAt: Number(c.updatedAt) || Date.now(),
+      };
+    })
+    .filter(Boolean);
+
+  if (!conversations.length) {
+    let legacy = [];
+    try {
+      legacy = normalizeMessages(JSON.parse(localStorage.getItem(LEGACY_KEY) || "[]"));
+    } catch (_) {
+      legacy = [];
+    }
+    if (legacy.length) {
+      conversations.push({
+        id: uid(),
+        title: titleFrom(legacy[0].content),
+        messages: legacy,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  }
+}
+
+function renderHistory() {
+  historyList.innerHTML = "";
+  const items = sortedConversations();
+
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "history-empty";
+    p.textContent = "Your chats will appear here.";
+    historyList.appendChild(p);
+    return;
+  }
+
+  for (const convo of items) {
+    const row = document.createElement("div");
+    row.className = "history-row" + (convo.id === currentId ? " active" : "");
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "history-open";
+    open.title = convo.title || "Untitled chat";
+    open.textContent = convo.title || "Untitled chat";
+    open.onclick = () => openConversation(convo.id);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "history-delete";
+    del.setAttribute("aria-label", "Delete chat");
+    del.title = "Delete chat";
+    del.textContent = "×";
+    del.onclick = (e) => {
+      e.stopPropagation();
+      deleteConversation(convo.id);
+    };
+
+    row.append(open, del);
+    historyList.appendChild(row);
+  }
+}
+
+function openConversation(id) {
+  const convo = conversations.find((c) => c.id === id);
+  if (!convo) return;
+  if (controller) controller.abort();
+  currentId = id;
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  renderConversation();
+  saveStore();
+  closeSidebar();
+}
+
+function renderConversation() {
+  chat.innerHTML = "";
+  if (!history.length) {
+    showEmptyState();
+    return;
+  }
   for (const m of history) {
     if (m.role === "user") {
       addUserBubble(m.content);
     } else {
       const parts = addMentorBubble();
-      parts.details.remove(); // reasoning isn't persisted
+      parts.details.remove();
       parts.body.innerHTML = renderMarkdown(m.content);
       parts.bubble.classList.remove("streaming");
     }
   }
   scrollBottom(true);
+}
+
+function deleteConversation(id) {
+  const wasActive = currentId === id;
+  conversations = conversations.filter((c) => c.id !== id);
+
+  if (!wasActive) {
+    saveStore();
+    return;
+  }
+
+  if (controller) controller.abort();
+  currentId = null;
+  history = [];
+  const next = sortedConversations()[0];
+  if (next) {
+    openConversation(next.id);
+  } else {
+    chatTitle.textContent = "New chat";
+    showEmptyState();
+    saveStore();
+  }
+}
+
+function startNewChat() {
+  if (controller) controller.abort();
+  currentId = null;
+  history = [];
+  chatTitle.textContent = "New chat";
+  showEmptyState();
+  saveStore();
+  closeSidebar();
+  input.focus();
+}
+
+function openSidebar() {
+  sidebar.classList.add("open");
+  scrim.classList.add("show");
+}
+
+function closeSidebar() {
+  sidebar.classList.remove("open");
+  scrim.classList.remove("show");
 }
 
 // ── SEND + SSE STREAM ─────────────────────────────────────────────────────
@@ -200,11 +366,32 @@ async function send() {
   input.value = "";
   autoResize();
 
-  history.push({ role: "user", content: text });
+  let convo = currentConversation();
+  if (!convo) {
+    convo = {
+      id: uid(),
+      title: titleFrom(text),
+      messages: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    conversations.push(convo);
+    currentId = convo.id;
+  } else if (!convo.title) {
+    convo.title = titleFrom(text);
+  }
+
+  const convoId = convo.id;
+  convo.messages.push({ role: "user", content: text });
+  convo.updatedAt = Date.now();
+  history = convo.messages;
+  chatTitle.textContent = convo.title;
   addUserBubble(text);
+  saveStore();
 
   const parts = addMentorBubble();
-  controller = new AbortController();
+  const localController = new AbortController();
+  controller = localController;
   setStreaming(true);
   let content = "", reasoning = "";
 
@@ -215,16 +402,21 @@ async function send() {
     if (!content && !reasoning && !parts.errored) {
       parts.body.textContent = "(empty response)";
     }
-    history.push({ role: "assistant", content: content || "(empty response)" });
-    save();
+    const target = conversations.find((c) => c.id === convoId);
+    if (target) {
+      target.messages.push({ role: "assistant", content: content || "(empty response)" });
+      target.updatedAt = Date.now();
+      if (currentId === convoId) history = target.messages;
+    }
+    saveStore();
   };
 
   try {
     const res = await fetch(BACKEND_URL + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history }),
-      signal: controller.signal,
+      body: JSON.stringify({ messages: convo.messages }),
+      signal: localController.signal,
     });
 
     if (!res.ok) {
@@ -255,7 +447,6 @@ async function send() {
       } else if (ev.type === "error") {
         appendError(parts, ev.message);
       }
-      // "done" needs no UI change — finalize() runs in the finally block
     };
 
     for (;;) {
@@ -278,8 +469,10 @@ async function send() {
     }
   } finally {
     finalize();
-    setStreaming(false);
-    controller = null;
+    if (controller === localController) {
+      setStreaming(false);
+      controller = null;
+    }
   }
 }
 
@@ -288,18 +481,33 @@ function autoResize() {
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, 160) + "px";
 }
+
 input.addEventListener("input", autoResize);
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
 sendBtn.onclick = send;
 stopBtn.onclick = () => controller && controller.abort();
-newChatBtn.onclick = () => {
-  if (controller) controller.abort();
-  history = [];
-  save();
-  showEmptyState();
+newChatBtn.onclick = startNewChat;
+newChatTopBtn.onclick = startNewChat;
+sidebarToggle.onclick = () => {
+  if (sidebar.classList.contains("open")) closeSidebar();
+  else openSidebar();
 };
+scrim.onclick = closeSidebar;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeSidebar();
+});
+
+function restore() {
+  load();
+  renderHistory();
+  let lastId = null;
+  try { lastId = localStorage.getItem(ACTIVE_KEY); } catch (_) {}
+  const target = conversations.find((c) => c.id === lastId) || sortedConversations()[0];
+  if (target) openConversation(target.id);
+  else startNewChat();
+}
 
 restore();
 autoResize();
