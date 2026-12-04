@@ -388,6 +388,86 @@ button.ghost:hover { border-color: var(--accent); }
 
 .md-h { font-size: 0.98em; }
 
+.msg-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.msg-action {
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+  opacity: 0.68;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.msg-action:hover,
+.msg-action:focus-visible {
+  color: var(--text);
+  background: var(--panel-strong);
+  opacity: 1;
+}
+
+.msg-action.primary-action {
+  color: var(--text);
+  background: var(--panel-strong);
+  opacity: 1;
+}
+
+.msg.user .msg-action { color: rgba(255, 255, 255, 0.68); }
+
+.msg.user .msg-action:hover,
+.msg.user .msg-action:focus-visible {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.edit-input {
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  background: rgba(0, 0, 0, 0.2);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.cold-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.cold-start[hidden] { display: none; }
+
+.wake-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  animation: wake 1.4s ease-out infinite;
+}
+
+.cold-note { color: var(--muted); font-size: 0.72rem; opacity: 0.7; }
+
+@keyframes wake {
+  0% { box-shadow: 0 0 0 0 rgba(53, 208, 161, 0.45); }
+  70% { box-shadow: 0 0 0 8px rgba(53, 208, 161, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(53, 208, 161, 0); }
+}
+
 /* ── Thinking panel ──────────────────────────────────────── */
 .thinking {
   margin: 0 0 10px;
@@ -430,6 +510,10 @@ button.ghost:hover { border-color: var(--accent); }
 @keyframes blink { 50% { opacity: 0; } }
 
 .error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   margin-top: 10px;
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.4);
@@ -438,6 +522,21 @@ button.ghost:hover { border-color: var(--accent); }
   padding: 10px 12px;
   font-size: 0.85rem;
 }
+
+.error-text { flex: 1; min-width: 180px; }
+
+.error-retry {
+  padding: 5px 10px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.error-retry:hover { background: rgba(239, 68, 68, 0.22); }
 
 .stopped { color: var(--muted); }
 

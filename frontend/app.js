@@ -120,7 +120,7 @@ function showEmptyState() {
   chat.appendChild(wrap);
 }
 
-function addUserBubble(text) {
+function addUserBubble(text, index) {
   const empty = chat.querySelector(".empty");
   if (empty) empty.remove();
   const row = document.createElement("div");
@@ -128,6 +128,14 @@ function addUserBubble(text) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
   bubble.innerHTML = renderMarkdown(text);
+
+  if (typeof index === "number") {
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    actions.appendChild(actionButton("Edit", () => beginEdit(index, bubble)));
+    bubble.appendChild(actions);
+  }
+
   row.appendChild(bubble);
   chat.appendChild(row);
   scrollBottom(true);
@@ -152,19 +160,137 @@ function addMentorBubble() {
   body.className = "answer";
   body.innerHTML = '<span class="cursor"></span>';
 
-  bubble.append(details, body);
+  const status = document.createElement("div");
+  status.className = "cold-start";
+  status.hidden = true;
+  const wakeDot = document.createElement("span");
+  wakeDot.className = "wake-dot";
+  const statusText = document.createElement("span");
+  statusText.className = "cold-text";
+  statusText.textContent = "Waking the coach…";
+  const statusNote = document.createElement("span");
+  statusNote.className = "cold-note";
+  statusNote.textContent = "Free hosting sleeps after idle, so this can take up to a minute.";
+  status.append(wakeDot, statusText, statusNote);
+
+  bubble.append(details, body, status);
   row.appendChild(bubble);
   chat.appendChild(row);
   scrollBottom(true);
-  return { row, bubble, details, thinkBody, body, errored: false };
+  return { row, bubble, details, thinkBody, body, status, statusText, actions: null, errored: false };
 }
 
-function appendError(parts, message) {
+function appendError(parts, message, onRetry) {
   parts.errored = true;
   const div = document.createElement("div");
   div.className = "error";
-  div.textContent = "⚠️ " + message;
+  const text = document.createElement("span");
+  text.className = "error-text";
+  text.textContent = "⚠️ " + message;
+  div.appendChild(text);
+  if (onRetry) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "error-retry";
+    retry.textContent = "Retry";
+    retry.onclick = () => { if (!controller) onRetry(); };
+    div.appendChild(retry);
+  }
   parts.bubble.appendChild(div);
+}
+
+function actionButton(label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "msg-action";
+  button.textContent = label;
+  button.onclick = onClick;
+  return button;
+}
+
+function attachMentorActions(parts, index) {
+  if (parts.actions) return;
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  actions.appendChild(actionButton("Regenerate", () => regenerateMessage(index)));
+  parts.bubble.appendChild(actions);
+  parts.actions = actions;
+}
+
+function beginEdit(index, bubble) {
+  if (controller) return;
+  const convo = currentConversation();
+  const message = convo && convo.messages[index];
+  if (!message || message.role !== "user") return;
+
+  bubble.innerHTML = "";
+  const editor = document.createElement("textarea");
+  editor.className = "edit-input";
+  editor.value = message.content;
+  editor.rows = 2;
+
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  const save = actionButton("Save & resend", () => commitEdit(index, editor.value));
+  save.classList.add("primary-action");
+  const cancel = actionButton("Cancel", () => renderConversation());
+  actions.append(save, cancel);
+
+  bubble.append(editor, actions);
+  editor.focus();
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+  editor.addEventListener("input", () => {
+    editor.style.height = "auto";
+    editor.style.height = Math.min(editor.scrollHeight, 160) + "px";
+  });
+}
+
+function commitEdit(index, text) {
+  const clean = text.trim();
+  if (!clean || controller) return;
+  const convo = currentConversation();
+  if (!convo || !convo.messages[index] || convo.messages[index].role !== "user") return;
+
+  convo.messages.splice(index);
+  if (index === 0) convo.title = titleFrom(clean);
+  convo.updatedAt = Date.now();
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  saveStore();
+  renderConversation();
+  input.value = clean;
+  send();
+}
+
+function regenerateMessage(index) {
+  if (controller) return;
+  const convo = currentConversation();
+  const message = convo && convo.messages[index];
+  if (!message || message.role !== "assistant") return;
+
+  convo.messages.splice(index);
+  convo.updatedAt = Date.now();
+  history = convo.messages;
+  saveStore();
+  renderConversation();
+  streamAssistant(convo);
+}
+
+function retryConversation(convoId) {
+  if (controller) return;
+  const convo = conversations.find((c) => c.id === convoId);
+  if (!convo || !convo.messages.length) return;
+
+  if (convo.messages[convo.messages.length - 1].role === "assistant") {
+    convo.messages.pop();
+  }
+  convo.updatedAt = Date.now();
+  currentId = convo.id;
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  saveStore();
+  renderConversation();
+  streamAssistant(convo);
 }
 
 function setStreaming(on) {
@@ -306,16 +432,17 @@ function renderConversation() {
     showEmptyState();
     return;
   }
-  for (const m of history) {
+  history.forEach((m, index) => {
     if (m.role === "user") {
-      addUserBubble(m.content);
+      addUserBubble(m.content, index);
     } else {
       const parts = addMentorBubble();
       parts.details.remove();
       parts.body.innerHTML = renderMarkdown(m.content);
       parts.bubble.classList.remove("streaming");
+      if (index === history.length - 1) attachMentorActions(parts, index);
     }
-  }
+  });
   scrollBottom(true);
 }
 
@@ -384,34 +511,65 @@ async function send() {
     convo.title = titleFrom(text);
   }
 
-  const convoId = convo.id;
+  const userIndex = convo.messages.length;
   convo.messages.push({ role: "user", content: text });
   convo.updatedAt = Date.now();
   history = convo.messages;
   chatTitle.textContent = convo.title;
-  addUserBubble(text);
+  addUserBubble(text, userIndex);
   saveStore();
+  streamAssistant(convo);
+}
 
+async function streamAssistant(convo) {
+  if (controller) return;
+  const convoId = convo.id;
   const parts = addMentorBubble();
   const localController = new AbortController();
   controller = localController;
   setStreaming(true);
-  let content = "", reasoning = "";
+  let content = "", reasoning = "", aborted = false;
+
+  const wakeTimer = setTimeout(() => {
+    if (controller === localController && !content && !reasoning) {
+      parts.status.hidden = false;
+      scrollBottom();
+    }
+  }, 2200);
+
+  const slowTimer = setTimeout(() => {
+    if (controller === localController && !content && !reasoning) {
+      parts.statusText.textContent = "Still waking the coach…";
+      scrollBottom();
+    }
+  }, 12000);
+
+  const stopWake = () => {
+    clearTimeout(wakeTimer);
+    clearTimeout(slowTimer);
+    parts.status.hidden = true;
+  };
 
   const finalize = () => {
+    stopWake();
     parts.bubble.classList.remove("streaming");
     const cur = parts.body.querySelector(".cursor");
     if (cur) cur.remove();
-    if (!content && !reasoning && !parts.errored) {
+    if (!content && !reasoning && !parts.errored && !aborted) {
       parts.body.textContent = "(empty response)";
     }
     const target = conversations.find((c) => c.id === convoId);
-    if (target) {
+    let assistantIndex = -1;
+    if (target && (content || reasoning || (!parts.errored && !aborted))) {
       target.messages.push({ role: "assistant", content: content || "(empty response)" });
+      assistantIndex = target.messages.length - 1;
       target.updatedAt = Date.now();
       if (currentId === convoId) history = target.messages;
     }
     saveStore();
+    if (target && currentId === convoId && assistantIndex >= 0 && !parts.errored) {
+      attachMentorActions(parts, assistantIndex);
+    }
   };
 
   try {
@@ -421,6 +579,8 @@ async function send() {
       body: JSON.stringify({ messages: convo.messages }),
       signal: localController.signal,
     });
+
+    stopWake();
 
     if (!res.ok) {
       let msg = "Backend returned HTTP " + res.status;
@@ -436,6 +596,7 @@ async function send() {
     let buf = "";
 
     const handleEvent = (ev) => {
+      stopWake();
       if (ev.type === "reasoning") {
         reasoning += ev.text;
         parts.details.hidden = false;
@@ -448,7 +609,7 @@ async function send() {
         parts.body.innerHTML = renderMarkdown(content) + '<span class="cursor"></span>';
         scrollBottom();
       } else if (ev.type === "error") {
-        appendError(parts, ev.message);
+        appendError(parts, ev.message, () => retryConversation(convoId));
       }
     };
 
@@ -465,10 +626,15 @@ async function send() {
       }
     }
   } catch (err) {
+    stopWake();
     if (err.name === "AbortError") {
+      aborted = true;
       parts.body.innerHTML += '<p class="stopped"><em>— stopped —</em></p>';
     } else {
-      appendError(parts, err.message);
+      const message = err.name === "TypeError"
+        ? "Could not reach the coach. The server may still be waking up — retry in a few seconds."
+        : err.message;
+      appendError(parts, message, () => retryConversation(convoId));
     }
   } finally {
     finalize();
