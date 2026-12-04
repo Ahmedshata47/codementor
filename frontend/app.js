@@ -113,7 +113,10 @@ function showEmptyState() {
     b.onclick = () => { input.value = s; send(); };
     cards.appendChild(b);
   });
-  wrap.append(rule, cards);
+  const credit = document.createElement("p");
+  credit.className = "empty-credit";
+  credit.innerHTML = "Built by <strong>Ahmed Shata</strong> · Head of AI at IEEE CS";
+  wrap.append(rule, cards, credit);
   chat.appendChild(wrap);
 }
 
