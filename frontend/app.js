@@ -52,7 +52,6 @@ const historyList = document.getElementById("historyList");
 const chatTitle = document.getElementById("chatTitle");
 const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
-const practiceTop = document.getElementById("practiceTop");
 const practiceClose = document.getElementById("practiceClose");
 const practiceCode = document.getElementById("practiceCode");
 const practiceOutput = document.getElementById("practiceOutput");
@@ -811,7 +810,6 @@ sidebarToggle.onclick = () => {
 };
 scrim.onclick = closeSidebar;
 practiceOpen.onclick = openPractice;
-practiceTop.onclick = openPractice;
 practiceClose.onclick = () => practiceDialog.close();
 practiceRun.onclick = runPractice;
 practiceReset.onclick = resetPractice;

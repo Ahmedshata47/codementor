@@ -301,14 +301,6 @@ h1 {
 
 .top-new-chat { display: none; }
 
-.practice-top {
-  padding: 8px 12px;
-  border-color: rgba(53, 208, 161, 0.35);
-  color: var(--accent-2);
-}
-
-.practice-top:hover { border-color: var(--accent-2); }
-
 button.ghost {
   background: transparent;
   border: 1px solid var(--border);
