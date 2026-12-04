@@ -18,12 +18,25 @@ const STARTERS = [
   "My nested loop is O(n²) — walk me through how to reason about making it faster",
 ];
 
+const PRACTICE_STARTER = `# Your Python runs locally in this browser.
+# Press Run (or Ctrl+Enter) to execute.
+# stdin and network access are not available.
+
+values = [2, 7, 11, 15]
+target = 9
+print("values:", values)
+print("target:", target)
+`;
+
 // ── STATE ─────────────────────────────────────────────────────────────────
 let conversations = [];
 let currentId = null;
 let history = [];
 let controller = null;
 let autoScroll = true;
+let practiceWorker = null;
+let practiceRunId = 0;
+let practiceBusy = false;
 
 // ── ELEMENTS ──────────────────────────────────────────────────────────────
 const chat = document.getElementById("chat");
@@ -37,6 +50,16 @@ const sidebarToggle = document.getElementById("sidebarToggle");
 const scrim = document.getElementById("scrim");
 const historyList = document.getElementById("historyList");
 const chatTitle = document.getElementById("chatTitle");
+const practiceDialog = document.getElementById("practiceDialog");
+const practiceOpen = document.getElementById("practiceOpen");
+const practiceTop = document.getElementById("practiceTop");
+const practiceClose = document.getElementById("practiceClose");
+const practiceCode = document.getElementById("practiceCode");
+const practiceOutput = document.getElementById("practiceOutput");
+const practiceState = document.getElementById("practiceState");
+const practiceRun = document.getElementById("practiceRun");
+const practiceReset = document.getElementById("practiceReset");
+const practiceStop = document.getElementById("practiceStop");
 
 // ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
 // The backend strips fenced code before anything gets here, so we only need
@@ -489,6 +512,129 @@ function closeSidebar() {
   scrim.classList.remove("show");
 }
 
+function clearPracticeOutput(text = "") {
+  practiceOutput.textContent = text;
+  practiceOutput.classList.remove("has-error");
+  practiceOutput.scrollTop = 0;
+}
+
+function writePracticeOutput(text, kind) {
+  practiceOutput.textContent += text;
+  if (kind === "error") practiceOutput.classList.add("has-error");
+  practiceOutput.scrollTop = practiceOutput.scrollHeight;
+}
+
+function setPracticeState(text, tone) {
+  practiceState.textContent = text;
+  practiceState.classList.toggle("is-busy", tone === "busy");
+  practiceState.classList.toggle("is-error", tone === "error");
+}
+
+function setPracticeBusy(on) {
+  practiceBusy = on;
+  practiceRun.disabled = on;
+  practiceStop.classList.toggle("hidden", !on);
+  practiceCode.readOnly = on;
+}
+
+function handlePracticeMessage(msg) {
+  if (!msg || msg.id !== practiceRunId) return;
+
+  if (msg.type === "status") {
+    setPracticeState(msg.message, "busy");
+  } else if (msg.type === "running") {
+    setPracticeState("Running…", "busy");
+  } else if (msg.type === "stdout") {
+    writePracticeOutput(msg.text, "out");
+  } else if (msg.type === "stderr") {
+    writePracticeOutput(msg.text, "error");
+  } else if (msg.type === "done") {
+    if (!practiceOutput.textContent) writePracticeOutput("(no output)\n", "out");
+    setPracticeState("Done", "ok");
+    setPracticeBusy(false);
+    practiceCode.focus();
+  } else if (msg.type === "error") {
+    writePracticeOutput(String(msg.message || "Python failed.") + "\n", "error");
+    setPracticeState("Error", "error");
+    setPracticeBusy(false);
+    practiceCode.focus();
+  }
+}
+
+function ensurePracticeWorker() {
+  if (practiceWorker) return practiceWorker;
+
+  const worker = new Worker("pyodide-worker.js", { type: "module" });
+  worker.onmessage = (event) => handlePracticeMessage(event.data);
+  worker.onerror = (event) => {
+    event.preventDefault();
+    worker.terminate();
+    if (practiceWorker === worker) practiceWorker = null;
+    writePracticeOutput("Could not start Python. Check your connection and try again.\n", "error");
+    setPracticeState("Error", "error");
+    setPracticeBusy(false);
+  };
+  practiceWorker = worker;
+  return worker;
+}
+
+function stopPractice(showMessage) {
+  if (practiceWorker) {
+    practiceWorker.terminate();
+    practiceWorker = null;
+  }
+  practiceRunId += 1;
+  const wasBusy = practiceBusy;
+  setPracticeBusy(false);
+  if (showMessage && wasBusy) {
+    writePracticeOutput("[stopped]\n", "error");
+    setPracticeState("Stopped", "error");
+  }
+}
+
+function openPractice() {
+  if (!practiceCode.value.trim()) practiceCode.value = PRACTICE_STARTER;
+  if (!practiceOutput.textContent) {
+    clearPracticeOutput("Press Run to execute your Python code.\n");
+  }
+  if (!practiceDialog.open) practiceDialog.showModal();
+  practiceCode.focus();
+}
+
+function resetPractice() {
+  stopPractice(false);
+  practiceCode.value = PRACTICE_STARTER;
+  clearPracticeOutput("Press Run to execute your Python code.\n");
+  setPracticeState("Ready");
+  setPracticeBusy(false);
+  practiceCode.focus();
+}
+
+function runPractice() {
+  if (practiceBusy) return;
+
+  const code = practiceCode.value;
+  if (!code.trim()) {
+    clearPracticeOutput("(nothing to run)\n");
+    setPracticeState("Empty", "error");
+    return;
+  }
+
+  practiceRunId += 1;
+  const id = practiceRunId;
+  clearPracticeOutput("");
+  setPracticeState("Starting Python…", "busy");
+  setPracticeBusy(true);
+
+  try {
+    ensurePracticeWorker().postMessage({ id, code });
+  } catch (err) {
+    writePracticeOutput("Could not start Python: " + (err.message || err) + "\n", "error");
+    setPracticeState("Error", "error");
+    setPracticeBusy(false);
+  }
+}
+
 // ── SEND + SSE STREAM ─────────────────────────────────────────────────────
 async function send() {
   const text = input.value.trim();
@@ -664,6 +810,19 @@ sidebarToggle.onclick = () => {
   else openSidebar();
 };
 scrim.onclick = closeSidebar;
+practiceOpen.onclick = openPractice;
+practiceTop.onclick = openPractice;
+practiceClose.onclick = () => practiceDialog.close();
+practiceRun.onclick = runPractice;
+practiceReset.onclick = resetPractice;
+practiceStop.onclick = () => stopPractice(true);
+practiceCode.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runPractice();
+  }
+});
+practiceDialog.addEventListener("close", () => stopPractice(practiceBusy));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeSidebar();
 });

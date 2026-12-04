@@ -25,6 +25,10 @@
         <span aria-hidden="true">＋</span> New chat
       </button>
 
+      <button id="practiceOpen" class="practice-btn" type="button">
+        <span aria-hidden="true">&gt;_</span> Practice Python
+      </button>
+
       <div class="history-block">
         <p class="sidebar-label">Chats</p>
         <nav id="historyList" class="history-list" aria-label="Saved chats"></nav>
@@ -44,6 +48,7 @@
         <button id="sidebarToggle" class="icon-btn" type="button"
           aria-label="Open chat history" aria-controls="sidebar">☰</button>
         <div id="chatTitle" class="topbar-title">New chat</div>
+        <button id="practiceTop" class="ghost practice-top" type="button">Practice</button>
         <button id="newChatTop" class="ghost top-new-chat" type="button">＋ New chat</button>
       </header>
 
@@ -60,6 +65,42 @@
       </div>
     </section>
   </div>
+
+  <dialog id="practiceDialog" class="practice-dialog" aria-labelledby="practiceTitle">
+    <div class="practice-head">
+      <div>
+        <h2 id="practiceTitle">Python practice</h2>
+        <p>Runs in your browser with Pyodide. First run downloads about 10 MB.</p>
+      </div>
+      <button id="practiceClose" class="practice-close" type="button" aria-label="Close practice">×</button>
+    </div>
+
+    <div class="practice-body">
+      <label class="practice-pane">
+        <span class="practice-label">Your code</span>
+        <textarea id="practiceCode" class="practice-code" spellcheck="false"
+          autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+      </label>
+
+      <div class="practice-pane">
+        <div class="practice-output-head">
+          <span class="practice-label">Output</span>
+          <span id="practiceState" class="practice-state" role="status" aria-live="polite">Ready</span>
+        </div>
+        <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
+      </div>
+    </div>
+
+    <div class="practice-foot">
+      <p class="practice-note">Python 3.14 · runs locally · no input/network</p>
+      <div class="practice-buttons">
+        <button id="practiceReset" class="ghost" type="button">Reset</button>
+        <button id="practiceStop" class="ghost practice-stop hidden" type="button">Stop</button>
+        <button id="practiceRun" class="send" type="button">Run</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
 </body>
 </html>
