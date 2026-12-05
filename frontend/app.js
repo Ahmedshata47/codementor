@@ -11,6 +11,9 @@ const BACKEND_URL =
 const STORAGE_KEY = "codementor_conversations_v1";
 const ACTIVE_KEY = "codementor_active";
 const LEGACY_KEY = "codementor_history";
+const GH_SESSION_KEY = "codementor_gh_session";
+const GH_PENDING_KEY = "codementor_practice_pending";
+const GH_REPO_KEY = "codementor_gh_repo";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -99,6 +102,11 @@ const practiceDrafts = {
 };
 let dartWasmPromise = null;
 const dartPads = { dart: null, flutter: null };
+let ghSession = null;
+let ghLogin = "";
+try {
+  ghSession = sessionStorage.getItem(GH_SESSION_KEY);
+} catch (_) {}
 const practiceStdinSAB =
   typeof SharedArrayBuffer !== "undefined" &&
   typeof crossOriginIsolated !== "undefined" &&
@@ -134,6 +142,8 @@ const practiceOutputLabel = document.getElementById("practiceOutputLabel");
 const practicePreview = document.getElementById("practicePreview");
 const practiceSandbox = document.getElementById("practiceSandbox");
 const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
+const practiceGitHub = document.getElementById("practiceGitHub");
+const practicePush = document.getElementById("practicePush");
 
 const practiceBody = practiceDialog.querySelector(".practice-body");
 const practiceInputPane = practiceInput.closest(".practice-input-pane");
@@ -925,8 +935,180 @@ function stopPractice(showMessage) {
   }
 }
 
+function ghHeaders() {
+  return { Authorization: "Bearer " + ghSession, "Content-Type": "application/json" };
+}
+
+function ghClearSession() {
+  ghSession = null;
+  ghLogin = "";
+  try {
+    sessionStorage.removeItem(GH_SESSION_KEY);
+  } catch (_) {}
+  updateGhUi();
+}
+
+function updateGhUi() {
+  if (practiceGitHub) practiceGitHub.textContent = ghLogin || "Connect GitHub";
+  if (practicePush) practicePush.classList.toggle("hidden", !ghSession);
+}
+
+async function refreshGhUser() {
+  if (!ghSession) {
+    updateGhUi();
+    return;
+  }
+  try {
+    const res = await fetch(BACKEND_URL + "/auth/github/me", { headers: ghHeaders() });
+    if (!res.ok) throw new Error("not connected");
+    const data = await res.json();
+    ghLogin = String(data.login || "");
+  } catch (_) {
+    ghClearSession();
+    return;
+  }
+  updateGhUi();
+}
+
+function ghSavePendingPractice() {
+  try {
+    localStorage.setItem(
+      GH_PENDING_KEY,
+      JSON.stringify({ lang: practiceLang, code: practiceCode.value, input: practiceInput.value })
+    );
+  } catch (_) {}
+}
+
+function ghRestorePendingPractice() {
+  let pending = null;
+  try {
+    pending = JSON.parse(localStorage.getItem(GH_PENDING_KEY) || "null");
+  } catch (_) {}
+  try {
+    localStorage.removeItem(GH_PENDING_KEY);
+  } catch (_) {}
+  if (!pending || !PRACTICE_STARTERS[pending.lang]) return false;
+  practiceLang = pending.lang;
+  practiceDrafts[pending.lang] = pending.code || PRACTICE_STARTERS[pending.lang];
+  applyPracticeLangChrome(practiceLang);
+  practiceCode.value = practiceDrafts[pending.lang];
+  practiceInput.value = pending.input || PRACTICE_INPUT_STARTER;
+  showPracticeOutput(practiceLang !== "flutter");
+  clearPracticeOutput(practicePromptFor(practiceLang));
+  setPracticeState("Ready");
+  return true;
+}
+
+function connectGh() {
+  if (ghSession) {
+    refreshGhUser();
+    return;
+  }
+  ghSavePendingPractice();
+  window.location.href = BACKEND_URL + "/auth/github/login";
+}
+
+function practiceGhPath(lang) {
+  if (lang === "dart") return "practice/main.dart";
+  if (lang === "flutter") return "practice/lib/main.dart";
+  return "practice/main.py";
+}
+
+async function pushGh() {
+  if (!ghSession) {
+    connectGh();
+    return;
+  }
+  if (practiceBusy) return;
+  const code = practiceCode.value;
+  if (!code.trim()) {
+    setPracticeState("Empty", "error");
+    return;
+  }
+
+  let repo = "";
+  try {
+    repo = localStorage.getItem(GH_REPO_KEY) || "";
+  } catch (_) {}
+  repo = window.prompt("New GitHub repository name:", repo || "codementor-practice");
+  if (repo === null) return;
+  repo = repo.trim() || "codementor-practice";
+  try {
+    localStorage.setItem(GH_REPO_KEY, repo);
+  } catch (_) {}
+  const isPrivate = window.confirm(
+    'Create "' + repo + '" as a private repository? (Cancel = public)'
+  );
+
+  const lang = practiceLang;
+  const message = "Practice " + practiceLangLabel(lang) + " — " + new Date().toISOString().slice(0, 10);
+  setPracticeState("Pushing…", "busy");
+
+  try {
+    const res = await fetch(BACKEND_URL + "/github/push", {
+      method: "POST",
+      headers: ghHeaders(),
+      body: JSON.stringify({
+        repo,
+        private: isPrivate,
+        path: practiceGhPath(lang),
+        content: code,
+        message,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      ghClearSession();
+      showPracticeOutput(true);
+      writePracticeOutput("GitHub session expired. Connect again.\n", "error");
+      setPracticeState("Error", "error");
+      return;
+    }
+    if (!res.ok) throw new Error(data.detail || "Push failed.");
+    showPracticeOutput(true);
+    writePracticeOutput("Pushed to " + data.html_url + "\n", "out");
+    setPracticeState("Pushed", "ok");
+  } catch (err) {
+    showPracticeOutput(true);
+    writePracticeOutput(String(err && err.message ? err.message : err) + "\n", "error");
+    setPracticeState("Error", "error");
+  }
+}
+
+function handleGhReturn() {
+  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+  if (!hash) return false;
+  const params = new URLSearchParams(hash);
+  const sid = params.get("gh");
+  const error = params.get("gh_error");
+  if (!sid && !error) return false;
+  window.history.replaceState(null, "", location.pathname + location.search);
+
+  if (sid) {
+    ghSession = sid;
+    try {
+      sessionStorage.setItem(GH_SESSION_KEY, sid);
+    } catch (_) {}
+  }
+  ghRestorePendingPractice();
+
+  if (!practiceDialog.open) practiceDialog.showModal();
+  if (error) {
+    showPracticeOutput(true);
+    clearPracticeOutput("");
+    writePracticeOutput(error + "\n", "error");
+    setPracticeState("GitHub error", "error");
+  } else {
+    clearPracticeOutput("Connected to GitHub. Use Push to save this file to a new repository.\n");
+    setPracticeState("Connected");
+  }
+  refreshGhUser();
+  return true;
+}
+
 function openPractice() {
   applyPracticeLangChrome(practiceLang);
+  updateGhUi();
   if (!practiceCode.value.trim()) {
     practiceCode.value = practiceDrafts[practiceLang] || PRACTICE_STARTERS[practiceLang];
   }
@@ -1188,6 +1370,8 @@ practiceStop.onclick = () => stopPractice(true);
 practiceLangs.forEach((btn) => {
   btn.onclick = () => setPracticeLang(btn.dataset.lang);
 });
+practiceGitHub.onclick = connectGh;
+practicePush.onclick = pushGh;
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
   setPracticeInputPane(false);
@@ -1215,4 +1399,5 @@ function restore() {
 
 applyPracticeLangChrome(practiceLang);
 restore();
+if (!handleGhReturn()) refreshGhUser();
 autoResize();

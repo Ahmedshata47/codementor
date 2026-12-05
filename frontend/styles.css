@@ -691,10 +691,23 @@ textarea:focus { border-color: var(--accent); }
   background: var(--panel-strong);
 }
 
+.practice-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 20px 0;
+}
+
+.practice-gh {
+  display: flex;
+  gap: 6px;
+}
+
 .practice-langs {
   display: flex;
   gap: 6px;
-  padding: 10px 20px 0;
 }
 
 .practice-lang {
@@ -951,7 +964,7 @@ textarea:focus { border-color: var(--accent); }
   }
 
   .practice-head { padding: 14px; }
-  .practice-langs { padding: 10px 12px 0; }
+  .practice-toolbar { padding: 10px 12px 0; }
 
   .practice-body {
     grid-template-columns: 1fr;

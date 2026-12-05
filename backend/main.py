@@ -17,13 +17,19 @@ Client protocol (Server-Sent Events, one JSON object per `data:` frame):
     {"type": "done"}
 """
 
+import base64
 import json
 import os
+import re
+import secrets
+import time
 from typing import Iterator, List
+from urllib.parse import quote, urlencode
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel
 
@@ -37,6 +43,12 @@ MAX_TOKENS = int(os.getenv("MAX_TOKENS", "16384"))
 REASONING_BUDGET = int(os.getenv("REASONING_BUDGET", "16384"))
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 HISTORY_LIMIT = 40  # how many recent user/assistant messages go upstream
+
+GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "").strip()
+GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "").strip().rstrip("/")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+GH_SESSION_TTL = 8 * 3600  # seconds; user just reconnects after this
 
 SYSTEM_PROMPT = """You are CodeMentor — a patient, encouraging programming coach with ONE absolute, non-negotiable rule:
 
@@ -69,6 +81,226 @@ app.add_middleware(
 )
 
 _client = None  # lazily-created OpenAI client, pointed at NVIDIA NIM
+
+# ── GitHub OAuth + push (practice code only) ─────────────────────────────
+# The browser never sees the GitHub token: it holds a random session id and
+# sends it as a Bearer header; the token lives in this process only.
+_oauth_states: dict = {}  # state -> expiry timestamp
+_gh_sessions: dict = {}  # session id -> {"token", "login", "created"}
+
+
+def _frontend_origin() -> str:
+    if FRONTEND_URL:
+        return FRONTEND_URL
+    if _origins and "*" not in _origins:
+        return _origins[0].rstrip("/")
+    return ""
+
+
+def _backend_origin(request: Request) -> str:
+    return BACKEND_BASE_URL or str(request.base_url).rstrip("/")
+
+
+def _github_redirect(frontend: str, fragment: str) -> RedirectResponse:
+    return RedirectResponse(f"{frontend}/#{fragment}")
+
+
+def _gh_headers(token: str) -> dict:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "codementor-practice",
+    }
+
+
+def _gh_error_message(response: httpx.Response) -> str:
+    try:
+        return str(response.json().get("message") or f"HTTP {response.status_code}")
+    except Exception:
+        return f"HTTP {response.status_code}"
+
+
+def _session_token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    sid = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+    info = _gh_sessions.get(sid)
+    if not info or info["created"] + GH_SESSION_TTL < time.time():
+        _gh_sessions.pop(sid, None)
+        raise HTTPException(status_code=401, detail="Connect GitHub again.")
+    return info["token"]
+
+
+def _clean_repo_name(raw: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip()).strip("-._")
+    return name[:100]
+
+
+@app.get("/auth/github/login")
+def github_login(request: Request):
+    frontend = _frontend_origin()
+    if not (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET) or not frontend:
+        return RedirectResponse(
+            frontend + "/#gh_error=" + quote("GitHub is not configured on the server.")
+        )
+    state = secrets.token_urlsafe(16)
+    _oauth_states[state] = time.time() + 600
+    params = urlencode(
+        {
+            "client_id": GITHUB_CLIENT_ID,
+            "redirect_uri": f"{_backend_origin(request)}/auth/github/callback",
+            "scope": "repo",
+            "state": state,
+        }
+    )
+    return RedirectResponse("https://github.com/login/oauth/authorize?" + params)
+
+
+@app.get("/auth/github/callback")
+def github_callback(request: Request, code: str = "", state: str = ""):
+    frontend = _frontend_origin()
+    if not (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET) or not frontend:
+        return _github_redirect(frontend, "gh_error=" + quote("GitHub is not configured on the server."))
+    if _oauth_states.pop(state, 0) < time.time() or not code:
+        return _github_redirect(frontend, "gh_error=" + quote("GitHub login expired, try again."))
+
+    token = ""
+    login = ""
+    try:
+        with httpx.Client(timeout=30) as http:
+            token_res = http.post(
+                "https://github.com/login/oauth/access_token",
+                json={
+                    "client_id": GITHUB_CLIENT_ID,
+                    "client_secret": GITHUB_CLIENT_SECRET,
+                    "code": code,
+                },
+                headers={"Accept": "application/json"},
+            )
+            token = str(token_res.json().get("access_token") or "")
+            if token:
+                user_res = http.get("https://api.github.com/user", headers=_gh_headers(token))
+                if user_res.status_code == 200:
+                    login = str(user_res.json().get("login") or "")
+    except Exception:
+        token = ""
+    if not token:
+        return _github_redirect(frontend, "gh_error=" + quote("GitHub did not return a token."))
+
+    sid = secrets.token_urlsafe(24)
+    _gh_sessions[sid] = {"token": token, "login": login, "created": time.time()}
+    return _github_redirect(frontend, "gh=" + sid)
+
+
+@app.get("/auth/github/me")
+def github_me(request: Request):
+    sid = ""
+    header = request.headers.get("authorization", "")
+    if header.startswith("Bearer "):
+        sid = header[len("Bearer "):].strip()
+    info = _gh_sessions.get(sid)
+    if not info or info["created"] + GH_SESSION_TTL < time.time():
+        _gh_sessions.pop(sid, None)
+        raise HTTPException(status_code=401, detail="Not connected.")
+    return {"login": info["login"]}
+
+
+@app.post("/auth/github/logout")
+def github_logout(request: Request):
+    header = request.headers.get("authorization", "")
+    if header.startswith("Bearer "):
+        _gh_sessions.pop(header[len("Bearer "):].strip(), None)
+    return {"ok": True}
+
+
+class GitHubPushRequest(BaseModel):
+    repo: str
+    private: bool = True
+    path: str
+    content: str
+    message: str = ""
+
+
+@app.post("/github/push")
+def github_push(req: GitHubPushRequest, request: Request):
+    token = _session_token(request)
+    name = _clean_repo_name(req.repo)
+    if not name:
+        raise HTTPException(status_code=400, detail="Repository name is required.")
+    path = req.path.strip().lstrip("/")
+    if not path or ".." in path.split("/") or any(part.strip() == "" for part in path.split("/")):
+        raise HTTPException(status_code=400, detail="Invalid file path.")
+    message = req.message.strip() or f"Practice update — {time.strftime('%Y-%m-%d %H:%M')}"
+    headers = _gh_headers(token)
+
+    with httpx.Client(timeout=60) as http:
+        user_res = http.get("https://api.github.com/user", headers=headers)
+        if user_res.status_code == 401:
+            raise HTTPException(status_code=401, detail="GitHub token expired, connect again.")
+        if user_res.status_code != 200:
+            raise HTTPException(status_code=502, detail="Could not read the GitHub account.")
+        owner = user_res.json()["login"]
+        repo_full = f"{owner}/{name}"
+
+        created = False
+        repo_res = http.post(
+            "https://api.github.com/user/repos",
+            headers=headers,
+            json={
+                "name": name,
+                "private": req.private,
+                "auto_init": True,
+                "description": "Practice code written in CodeMentor.",
+            },
+        )
+        if repo_res.status_code == 201:
+            created = True
+        elif repo_res.status_code == 422:
+            check = http.get(f"https://api.github.com/repos/{repo_full}", headers=headers)
+            if check.status_code != 200:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A repository with this name already exists but is not accessible with this account.",
+                )
+        else:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not create the repository: " + _gh_error_message(repo_res),
+            )
+
+        repo_info = http.get(f"https://api.github.com/repos/{repo_full}", headers=headers)
+        branch = str(repo_info.json().get("default_branch") or "main") if repo_info.status_code == 200 else "main"
+
+        sha = None
+        get_res = http.get(
+            f"https://api.github.com/repos/{repo_full}/contents/{path}",
+            headers=headers,
+            params={"ref": branch},
+        )
+        if get_res.status_code == 200:
+            sha = get_res.json().get("sha")
+
+        put_res = http.put(
+            f"https://api.github.com/repos/{repo_full}/contents/{path}",
+            headers=headers,
+            json={
+                "message": message,
+                "content": base64.b64encode(req.content.encode("utf-8")).decode("ascii"),
+                "branch": branch,
+                **({"sha": sha} if sha else {}),
+            },
+        )
+        if put_res.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=502,
+                detail="Could not push the file: " + _gh_error_message(put_res),
+            )
+        html_url = put_res.json().get("content", {}).get("html_url") or (
+            f"https://github.com/{repo_full}/blob/{branch}/{path}"
+        )
+
+    return {"created": created, "repo": repo_full, "path": path, "branch": branch, "html_url": html_url}
+
 
 
 def get_client() -> OpenAI:

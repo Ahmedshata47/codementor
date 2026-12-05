@@ -16,3 +16,11 @@ services:
         value: "*" # After deploying the frontend, replace with e.g. https://your-app.vercel.app
       - key: MODEL
         value: nvidia/nemotron-3.5-lightning-30b-a3b
+      - key: GITHUB_CLIENT_ID
+        sync: false # OAuth app client ID (GitHub → Settings → Developer settings → OAuth Apps)
+      - key: GITHUB_CLIENT_SECRET
+        sync: false # OAuth app client secret (kept secret)
+      - key: FRONTEND_URL
+        sync: false # e.g. https://your-app.vercel.app — OAuth redirects back here
+      - key: BACKEND_BASE_URL
+        sync: false # e.g. https://codementor-api-2ors.onrender.com — used to build the GitHub callback URL

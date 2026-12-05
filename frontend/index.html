@@ -74,10 +74,16 @@
       <button id="practiceClose" class="practice-close" type="button" aria-label="Close practice">×</button>
     </div>
 
-    <div class="practice-langs" role="tablist" aria-label="Language">
-      <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true">Python</button>
-      <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false">Dart</button>
-      <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false">Flutter</button>
+    <div class="practice-toolbar">
+      <div class="practice-langs" role="tablist" aria-label="Language">
+        <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true">Python</button>
+        <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false">Dart</button>
+        <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false">Flutter</button>
+      </div>
+      <div class="practice-gh">
+        <button id="practiceGitHub" class="ghost" type="button">Connect GitHub</button>
+        <button id="practicePush" class="ghost hidden" type="button">Push</button>
+      </div>
     </div>
 
     <div class="practice-body">
