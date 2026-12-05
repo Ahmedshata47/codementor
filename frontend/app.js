@@ -14,6 +14,7 @@ const LEGACY_KEY = "codementor_history";
 const GH_SESSION_KEY = "codementor_gh_session";
 const GH_PENDING_KEY = "codementor_practice_pending";
 const GH_REPO_KEY = "codementor_gh_repo";
+const GH_FILE_KEY = "codementor_gh_file_";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -1008,10 +1009,30 @@ function connectGh() {
   window.location.href = BACKEND_URL + "/auth/github/login";
 }
 
-function practiceGhPath(lang) {
-  if (lang === "dart") return "practice/main.dart";
-  if (lang === "flutter") return "practice/lib/main.dart";
-  return "practice/main.py";
+function practiceGhPath(lang, fileName) {
+  const folder = lang === "flutter" ? "practice/lib" : "practice";
+  return folder + "/" + (fileName || (lang === "python" ? "main.py" : "main.dart"));
+}
+
+function ghDefaultFileName(lang) {
+  let last = "";
+  try {
+    last = localStorage.getItem(GH_FILE_KEY + lang) || "";
+  } catch (_) {}
+  if (last) return last;
+  return lang === "python" ? "main.py" : "main.dart";
+}
+
+function ghCleanFileName(raw, lang) {
+  const ext = lang === "python" ? ".py" : ".dart";
+  let name = String(raw || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/[^A-Za-z0-9._/-]/g, "-");
+  if (!name) return ghDefaultFileName(lang);
+  if (!name.toLowerCase().endsWith(ext)) name += ext;
+  return name;
 }
 
 async function pushGh() {
@@ -1036,12 +1057,21 @@ async function pushGh() {
   try {
     localStorage.setItem(GH_REPO_KEY, repo);
   } catch (_) {}
+
+  const lang = practiceLang;
+  const rawName = window.prompt("File name in the repo:", ghDefaultFileName(lang));
+  if (rawName === null) return;
+  const fileName = ghCleanFileName(rawName, lang);
+  try {
+    localStorage.setItem(GH_FILE_KEY + lang, fileName);
+  } catch (_) {}
+
   const isPrivate = window.confirm(
     'Create "' + repo + '" as a private repository? (Cancel = public)'
   );
 
-  const lang = practiceLang;
-  const message = "Practice " + practiceLangLabel(lang) + " — " + new Date().toISOString().slice(0, 10);
+  const message =
+    "Practice " + practiceLangLabel(lang) + " — " + fileName + " — " + new Date().toISOString().slice(0, 10);
   setPracticeState("Pushing…", "busy");
 
   try {
@@ -1051,7 +1081,7 @@ async function pushGh() {
       body: JSON.stringify({
         repo,
         private: isPrivate,
-        path: practiceGhPath(lang),
+        path: practiceGhPath(lang, fileName),
         content: code,
         message,
       }),
