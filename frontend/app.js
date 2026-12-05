@@ -49,7 +49,7 @@ void main() => runApp(
 
 const PRACTICE_INTROS = {
   python:
-    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() prompts (Cancel sends EOF) and imports download automatically.",
+    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() and sys.argv prompt for values (Cancel sends EOF); imports download automatically.",
   dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   flutter:
     "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
@@ -66,7 +66,7 @@ const DART_SDK_PACKAGES = new Set([
 ]);
 
 const PRACTICE_NOTES = {
-  python: "Python 3.14 · runs locally · prompts for input · no network",
+  python: "Python 3.14 · runs locally · prompts for input/args · network for imports",
   dart: "Dart · compiled in-browser · no server",
   flutter: "Flutter web · compiled in-browser · no server",
 };
@@ -91,6 +91,7 @@ let practiceWorker = null;
 let practiceRunId = 0;
 let practiceBusy = false;
 let practiceLang = "python";
+let practiceArgs = "";
 const practiceDrafts = {
   python: PRACTICE_STARTER,
   dart: PRACTICE_STARTERS.dart,
@@ -675,6 +676,10 @@ function handlePracticeMessage(msg) {
     setPracticeState("Done", "ok");
     setPracticeBusy(false);
     practiceCode.focus();
+  } else if (msg.type === "exited") {
+    setPracticeState("Exited");
+    setPracticeBusy(false);
+    practiceCode.focus();
   } else if (msg.type === "error") {
     writePracticeOutput(String(msg.message || "Python failed.") + "\n", "error");
     setPracticeState("Error", "error");
@@ -704,6 +709,37 @@ function practiceLangLabel(lang) {
   if (lang === "flutter") return "Flutter";
   if (lang === "dart") return "Dart";
   return "Python";
+}
+
+function practiceUsesArgv(code) {
+  return /\bargv\b/.test(code) && /\bsys\b/.test(code);
+}
+
+function parsePracticeArgs(raw) {
+  const out = [];
+  let current = "";
+  let quote = null;
+  let started = false;
+  for (const ch of String(raw)) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started) {
+        out.push(current);
+        current = "";
+        started = false;
+      }
+    } else {
+      current += ch;
+      started = true;
+    }
+  }
+  if (started) out.push(current);
+  return out;
 }
 
 function dartPackageDependencies(code) {
@@ -942,6 +978,16 @@ function runPractice() {
     setPracticeInputPane(false);
   }
 
+  let args = [];
+  if (practiceUsesArgv(code)) {
+    const raw = window.prompt(
+      "Command-line arguments (space-separated)",
+      practiceArgs
+    );
+    if (raw !== null) practiceArgs = raw;
+    args = raw === null ? [] : parsePracticeArgs(raw);
+  }
+
   practiceRunId += 1;
   const id = practiceRunId;
   clearPracticeOutput("");
@@ -949,7 +995,7 @@ function runPractice() {
   setPracticeBusy(true);
 
   try {
-    const payload = { id, code, input: practiceInput.value };
+    const payload = { id, code, input: practiceInput.value, args };
     if (practiceStdinSAB) payload.stdinSAB = practiceStdinSAB;
     ensurePracticeWorker().postMessage(payload);
   } catch (err) {

@@ -4,6 +4,7 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 
 let pyodidePromise = null;
 let initialized = false;
+let runnerReady = false;
 let inputLines = [];
 let inputIndex = 0;
 let currentId = null;
@@ -45,6 +46,21 @@ function missingImportsScript(code) {
     "    missing.append(name)",
     "missing",
   ].join("\n");
+}
+
+function ensureRunner(pyodide) {
+  if (runnerReady) return;
+  pyodide.runPython(`
+import ast
+
+async def __codementor_run(source):
+    ns = {"__name__": "__main__", "__file__": "main.py"}
+    code = compile(source, "<exec>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, dont_inherit=True)
+    result = eval(code, ns, ns)
+    if result is not None and hasattr(result, "__await__"):
+        await result
+`);
+  runnerReady = true;
 }
 
 async function loadImportedPackages(pyodide, code, id) {
@@ -130,7 +146,7 @@ function setInteractiveStdin(pyodide, sab) {
 }
 
 self.onmessage = async (event) => {
-  const { id, code, input, stdinSAB } = event.data || {};
+  const { id, code, input, stdinSAB, args } = event.data || {};
   if (!id) return;
   currentId = id;
   lastStdout = "";
@@ -144,6 +160,11 @@ self.onmessage = async (event) => {
     initialized = true;
 
     await loadImportedPackages(pyodide, code, id);
+
+    const argv = ["main.py"].concat(
+      Array.isArray(args) ? args.map((value) => String(value)) : []
+    );
+    pyodide.runPython("import sys\nsys.argv = " + JSON.stringify(argv));
 
     self.postMessage({ id, type: "running" });
 
@@ -174,18 +195,30 @@ self.onmessage = async (event) => {
       batched: (text) => self.postMessage({ id, type: "stderr", text: text + "\n" }),
     });
 
-    const namespace = pyodide.toPy({});
-    try {
-      await pyodide.runPythonAsync(code, { globals: namespace });
+    ensureRunner(pyodide);
+    pyodide.globals.set("__codementor_source", code);
+    const outcome = await pyodide.runPythonAsync(`
+__codementor_result = ""
+try:
+    await __codementor_run(__codementor_source)
+except SystemExit as e:
+    message = "" if e.code is None or isinstance(e.code, int) else str(e.code)
+    __codementor_result = "exit:" + message
+__codementor_result
+`);
+    const text = String(outcome || "");
+    if (text.startsWith("exit:")) {
+      const message = text.slice(5);
+      if (message) self.postMessage({ id, type: "stderr", text: message + "\n" });
+      self.postMessage({ id, type: "exited" });
+    } else {
       self.postMessage({ id, type: "done" });
-    } finally {
-      namespace.destroy();
     }
   } catch (err) {
     self.postMessage({
       id,
       type: "error",
-      message: err && err.message ? err.message : String(err),
+      message: String(err && err.message ? err.message : err),
     });
   }
 };
