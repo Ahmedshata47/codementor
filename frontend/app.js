@@ -1406,6 +1406,15 @@ practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
   setPracticeInputPane(false);
 });
+practiceCode.addEventListener("paste", (e) => {
+  e.preventDefault();
+  setPracticeState("Paste is off — type your code");
+});
+practiceCode.addEventListener("drop", (e) => {
+  e.preventDefault();
+  setPracticeState("Paste is off — type your code");
+});
+practiceCode.addEventListener("dragover", (e) => e.preventDefault());
 practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
