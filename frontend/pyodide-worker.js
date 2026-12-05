@@ -63,6 +63,20 @@ self.onmessage = async (event) => {
     }
     const pyodide = await boot();
     initialized = true;
+
+    if (/\b(?:import|from)\s+/.test(code)) {
+      self.postMessage({ id, type: "status", message: "Checking imports…" });
+    }
+    try {
+      await pyodide.loadPackagesFromImports(code);
+    } catch (pkgErr) {
+      self.postMessage({
+        id,
+        type: "stderr",
+        text: "Package download failed: " + (pkgErr && pkgErr.message ? pkgErr.message : String(pkgErr)) + "\n",
+      });
+    }
+
     self.postMessage({ id, type: "running" });
 
     prepareStdin(input);

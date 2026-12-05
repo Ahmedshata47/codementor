@@ -49,11 +49,21 @@ void main() => runApp(
 
 const PRACTICE_INTROS = {
   python:
-    "Runs in your browser with Pyodide. First run downloads about 10 MB. Python input() opens a prompt when needed.",
-  dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB. Needs Chrome or Edge 130+.",
+    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() opens a prompt and imports download automatically.",
+  dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   flutter:
-    "Runs Flutter in your browser. First run downloads about 37 MB. Needs Chrome or Edge 130+.",
+    "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
 };
+
+const DART_SDK_PACKAGES = new Set([
+  "flutter",
+  "flutter_test",
+  "flutter_driver",
+  "flutter_localizations",
+  "flutter_web_plugins",
+  "integration_test",
+  "sky_engine",
+]);
 
 const PRACTICE_NOTES = {
   python: "Python 3.14 · runs locally · prompts for input · no network",
@@ -695,6 +705,21 @@ function practiceLangLabel(lang) {
   return "Python";
 }
 
+function dartPackageDependencies(code) {
+  const names = new Set();
+  const source = String(code)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("\n")
+    .map((line) => line.replace(/\/\/.*$/, ""))
+    .join("\n");
+  const pattern = /\b(?:import|export)\s+['"]package:([A-Za-z0-9_]+)\//g;
+  let match;
+  while ((match = pattern.exec(source))) {
+    if (!DART_SDK_PACKAGES.has(match[1])) names.add(match[1]);
+  }
+  return Array.from(names);
+}
+
 function practicePromptFor(lang) {
   if (lang === "flutter") return "Press Run to build and preview your Flutter app.\n";
   return "Press Run to execute your " + practiceLangLabel(lang) + " code.\n";
@@ -794,18 +819,31 @@ async function runDartPractice(engine) {
 
   practiceRunId += 1;
   const id = practiceRunId;
+  const dependencies = dartPackageDependencies(code);
   practiceDrafts[engine] = code;
   setPracticeInputPane(false);
   showPracticeOutput(engine === "dart");
   clearPracticeOutput("");
-  setPracticeState(engine === "flutter" ? "Building Flutter…" : "Compiling Dart…", "busy");
+  setPracticeState(
+    dependencies.length
+      ? "Resolving packages…"
+      : engine === "flutter"
+        ? "Building Flutter…"
+        : "Compiling Dart…",
+    "busy"
+  );
   setPracticeBusy(true);
 
   try {
     const pad = await ensureDartPad(engine);
     if (id !== practiceRunId) return;
-    setPracticeState("Running…", "busy");
-    const result = await pad.run(code);
+    setPracticeState(
+      dependencies.length ? "Installing packages…" : "Running…",
+      "busy"
+    );
+    const result = dependencies.length
+      ? await pad.run(code, { dependencies })
+      : await pad.run(code);
     if (id !== practiceRunId) return;
     const log = result && result.log ? String(result.log).trim() : "";
     if (log) {
