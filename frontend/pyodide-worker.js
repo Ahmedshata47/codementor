@@ -17,6 +17,85 @@ function boot() {
   return pyodidePromise;
 }
 
+function missingImportsScript(code) {
+  return [
+    "import ast, importlib.util, sys",
+    "names = set()",
+    "try:",
+    "    tree = ast.parse(" + JSON.stringify(code) + ")",
+    "except SyntaxError:",
+    "    tree = None",
+    "if tree is not None:",
+    "    for node in ast.walk(tree):",
+    "        if isinstance(node, ast.Import):",
+    "            for alias in node.names:",
+    "                names.add(alias.name.split('.')[0])",
+    "        elif isinstance(node, ast.ImportFrom):",
+    "            if node.level == 0 and node.module:",
+    "                names.add(node.module.split('.')[0])",
+    "missing = []",
+    "for name in sorted(names):",
+    "    if name in sys.stdlib_module_names:",
+    "        continue",
+    "    try:",
+    "        if importlib.util.find_spec(name) is not None:",
+    "            continue",
+    "    except Exception:",
+    "        pass",
+    "    missing.append(name)",
+    "missing",
+  ].join("\n");
+}
+
+async function loadImportedPackages(pyodide, code, id) {
+  if (!/\b(?:import|from)\s+/.test(code)) return;
+
+  self.postMessage({ id, type: "status", message: "Checking imports…" });
+  try {
+    await pyodide.loadPackagesFromImports(code);
+  } catch (err) {
+    self.postMessage({
+      id,
+      type: "stderr",
+      text:
+        "Package download failed: " +
+        (err && err.message ? err.message : String(err)) +
+        "\n",
+    });
+  }
+
+  let missing = [];
+  try {
+    const result = await pyodide.runPythonAsync(missingImportsScript(code));
+    missing = result && result.toJs ? result.toJs() : [];
+    if (result && result.destroy) result.destroy();
+  } catch (_) {
+    missing = [];
+  }
+  if (!missing.length) return;
+
+  try {
+    await pyodide.loadPackage("micropip");
+    const micropip = pyodide.pyimport("micropip");
+    for (const name of missing) {
+      self.postMessage({ id, type: "status", message: "Installing " + name + "…" });
+      try {
+        await micropip.install(name);
+      } catch (_) {}
+    }
+    if (micropip.destroy) micropip.destroy();
+  } catch (err) {
+    self.postMessage({
+      id,
+      type: "stderr",
+      text:
+        "Could not install packages: " +
+        (err && err.message ? err.message : String(err)) +
+        "\n",
+    });
+  }
+}
+
 function prepareStdin(raw) {
   const normalized = String(raw ?? "").replace(/\r\n/g, "\n");
   inputLines = normalized === "" ? [] : normalized.replace(/\n$/, "").split("\n");
@@ -64,18 +143,7 @@ self.onmessage = async (event) => {
     const pyodide = await boot();
     initialized = true;
 
-    if (/\b(?:import|from)\s+/.test(code)) {
-      self.postMessage({ id, type: "status", message: "Checking imports…" });
-    }
-    try {
-      await pyodide.loadPackagesFromImports(code);
-    } catch (pkgErr) {
-      self.postMessage({
-        id,
-        type: "stderr",
-        text: "Package download failed: " + (pkgErr && pkgErr.message ? pkgErr.message : String(pkgErr)) + "\n",
-      });
-    }
+    await loadImportedPackages(pyodide, code, id);
 
     self.postMessage({ id, type: "running" });
 

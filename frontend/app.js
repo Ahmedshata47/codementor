@@ -49,7 +49,7 @@ void main() => runApp(
 
 const PRACTICE_INTROS = {
   python:
-    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() opens a prompt and imports download automatically.",
+    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() prompts (Cancel sends EOF) and imports download automatically.",
   dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   flutter:
     "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
@@ -646,11 +646,12 @@ function answerPracticePrompt(promptText) {
   if (!practiceStdinSAB) return;
   const header = new Int32Array(practiceStdinSAB, 0, 2);
   const payload = new Uint8Array(practiceStdinSAB, 8);
-  const value = window.prompt(promptText || "Python input");
-  const line = value === null ? "" : value;
-  const bytes = new TextEncoder().encode(line + "\n");
-  payload.set(bytes.subarray(0, payload.length));
-  writePracticeOutput(line + "\n", "out");
+  const value = window.prompt(promptText || "Python input (Cancel to end input)");
+  const atEof = value === null;
+  const line = atEof ? "" : value;
+  const bytes = new TextEncoder().encode(atEof ? "" : line + "\n");
+  if (bytes.length) payload.set(bytes.subarray(0, payload.length));
+  if (!atEof) writePracticeOutput(line + "\n", "out");
   Atomics.store(header, 1, Math.min(bytes.length, payload.length));
   Atomics.store(header, 0, 2);
   Atomics.notify(header, 0);
