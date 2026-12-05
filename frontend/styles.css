@@ -622,6 +622,55 @@ textarea:focus { border-color: var(--accent); }
 
 .hidden { display: none; }
 
+.login-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--bg, #0b0d12);
+  padding: 20px;
+}
+
+.login-gate.hidden { display: none; }
+
+.login-card {
+  width: min(420px, 100%);
+  padding: 34px 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  text-align: center;
+}
+
+.login-logo { font-size: 2rem; }
+
+.login-card h1 { margin: 10px 0 4px; font-size: 1.25rem; }
+
+.login-card p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.login-btn { display: grid; place-items: center; min-height: 44px; }
+
+.login-error {
+  margin: 14px 0 0 !important;
+  color: #fca5a5 !important;
+  font-size: 0.78rem !important;
+}
+
+.user-email {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 .hint {
   margin: 8px 2px 0;
   color: var(--muted);

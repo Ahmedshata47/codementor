@@ -24,3 +24,9 @@ services:
         sync: false # e.g. https://your-app.vercel.app — OAuth redirects back here
       - key: BACKEND_BASE_URL
         sync: false # e.g. https://codementor-api-2ors.onrender.com — used to build the GitHub callback URL
+      - key: GOOGLE_CLIENT_ID
+        sync: false # OAuth client ID (Google Cloud → APIs & Services → Credentials)
+      - key: ALLOWED_EMAILS
+        sync: false # comma-separated Gmail addresses allowed to sign in
+      - key: REQUIRE_AUTH
+        value: "1" # "1" = /api/chat requires an allowlisted signed-in user; set to "0" to disable

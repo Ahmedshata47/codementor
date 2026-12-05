@@ -9,6 +9,16 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div id="loginGate" class="login-gate hidden">
+    <div class="login-card">
+      <div class="logo login-logo">🧭</div>
+      <h1>CodeMentor</h1>
+      <p>Sign in with your Google account to continue.</p>
+      <div id="googleBtn" class="login-btn"></div>
+      <p id="loginError" class="login-error hidden" role="alert"></p>
+    </div>
+  </div>
+
   <div class="app">
     <aside id="sidebar" class="sidebar" aria-label="Chat history">
       <div class="sidebar-head">
@@ -48,7 +58,10 @@
         <button id="sidebarToggle" class="icon-btn" type="button"
           aria-label="Open chat history" aria-controls="sidebar">☰</button>
         <div id="chatTitle" class="topbar-title">New chat</div>
-        <button id="newChatTop" class="ghost top-new-chat" type="button">＋ New chat</button>
+        <span id="userEmail" class="user-email hidden"></span>
+        <button id="signOut" class="ghost sign-out hidden" type="button">Sign out</button>
+        <button id="newChatTop" class="ghost top-new-chat" type="button">�~
+< New chat</button>
       </header>
 
       <main id="chat" class="chat" aria-live="polite"></main>
@@ -79,6 +92,7 @@
         <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true">Python</button>
         <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false">Dart</button>
         <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false">Flutter</button>
+        <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false">C#</button>
       </div>
       <div class="practice-gh">
         <button id="practiceGitHub" class="ghost" type="button">Connect GitHub</button>

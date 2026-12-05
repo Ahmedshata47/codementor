@@ -15,6 +15,8 @@ const GH_SESSION_KEY = "codementor_gh_session";
 const GH_PENDING_KEY = "codementor_practice_pending";
 const GH_REPO_KEY = "codementor_gh_repo";
 const GH_FILE_KEY = "codementor_gh_file_";
+const APP_SESSION_KEY = "codementor_app_session";
+const PISTON_URL = "https://emkc.org/api/v2/piston/execute";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -49,6 +51,18 @@ void main() => runApp(
       ),
     );
 `,
+  csharp: `using System;
+
+class Program
+{
+    static void Main()
+    {
+        Console.Write("name: ");
+        string name = Console.ReadLine();
+        Console.WriteLine("Hello, " + name + "!");
+    }
+}
+`,
 };
 
 const PRACTICE_INTROS = {
@@ -57,6 +71,8 @@ const PRACTICE_INTROS = {
   dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   flutter:
     "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
+  csharp:
+    "Runs on a free public runner (Piston) — your code is sent to emkc.org and executed there, so it needs internet. Console input comes from the Input box.",
 };
 
 const DART_SDK_PACKAGES = new Set([
@@ -73,6 +89,7 @@ const PRACTICE_NOTES = {
   python: "Python 3.14 · runs locally · prompts for input/args · network for imports",
   dart: "Dart · compiled in-browser · no server",
   flutter: "Flutter web · compiled in-browser · no server",
+  csharp: "C# · executed on emkc.org (Piston) · input from the Input box",
 };
 
 const DART_WASM_VERSION = "0.7.0";
@@ -108,6 +125,12 @@ let ghLogin = "";
 try {
   ghSession = sessionStorage.getItem(GH_SESSION_KEY);
 } catch (_) {}
+let authConfig = { google_client_id: "", require_auth: false };
+let appSession = null;
+try {
+  appSession = localStorage.getItem(APP_SESSION_KEY);
+} catch (_) {}
+let csharpAbort = null;
 const practiceStdinSAB =
   typeof SharedArrayBuffer !== "undefined" &&
   typeof crossOriginIsolated !== "undefined" &&
@@ -145,6 +168,10 @@ const practiceSandbox = document.getElementById("practiceSandbox");
 const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
+const loginGate = document.getElementById("loginGate");
+const loginError = document.getElementById("loginError");
+const userEmail = document.getElementById("userEmail");
+const signOutBtn = document.getElementById("signOut");
 
 const practiceBody = practiceDialog.querySelector(".practice-body");
 const practiceInputPane = practiceInput.closest(".practice-input-pane");
@@ -719,6 +746,7 @@ function ensurePracticeWorker() {
 function practiceLangLabel(lang) {
   if (lang === "flutter") return "Flutter";
   if (lang === "dart") return "Dart";
+  if (lang === "csharp") return "C#";
   return "Python";
 }
 
@@ -798,7 +826,7 @@ function setPracticeLang(lang) {
   practiceLang = lang;
   applyPracticeLangChrome(lang);
   practiceCode.value = practiceDrafts[lang] || PRACTICE_STARTERS[lang];
-  practiceInput.value = PRACTICE_INPUT_STARTER;
+  practiceInput.value = lang === "python" ? PRACTICE_INPUT_STARTER : "";
   showPracticeOutput(lang !== "flutter");
   clearPracticeOutput(practicePromptFor(lang));
   setPracticeState("Ready");
@@ -917,6 +945,80 @@ async function runDartPractice(engine) {
   }
 }
 
+function csharpUsesStdin(code) {
+  return /\bConsole\s*\.\s*Read(Line|Key)\b/.test(String(code));
+}
+
+async function runCsharpPractice() {
+  const code = practiceCode.value;
+  if (!code.trim()) {
+    showPracticeOutput(true);
+    clearPracticeOutput("(nothing to run)\n");
+    setPracticeState("Empty", "error");
+    return;
+  }
+
+  if (csharpUsesStdin(code) && !practiceInput.value.trim()) {
+    setPracticeInputPane(true);
+    setPracticeState("Add input, then Run");
+    practiceInput.focus();
+    return;
+  }
+
+  practiceRunId += 1;
+  const id = practiceRunId;
+  practiceDrafts.csharp = code;
+  setPracticeInputPane(false);
+  showPracticeOutput(true);
+  clearPracticeOutput("");
+  setPracticeState("Running C#…", "busy");
+  setPracticeBusy(true);
+  csharpAbort = new AbortController();
+
+  try {
+    const res = await fetch(PISTON_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: csharpAbort.signal,
+      body: JSON.stringify({
+        language: "csharp",
+        version: "*",
+        files: [{ name: "Main.cs", content: code }],
+        stdin: practiceInput.value,
+      }),
+    });
+    if (id !== practiceRunId) return;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        (data && data.message) || "The C# runner failed (HTTP " + res.status + ")."
+      );
+    }
+    const run = data.run || {};
+    const compile = data.compile;
+    let text = "";
+    if (compile) text += (compile.stdout || "") + (compile.stderr || "");
+    if (run.stdout) text += run.stdout;
+    const errText = run.stderr || "";
+    if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
+    if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
+    if (!text && !errText) writePracticeOutput("(no output)\n", "out");
+    const failed = Boolean(run.code);
+    setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
+  } catch (err) {
+    if (id !== practiceRunId) return;
+    showPracticeOutput(true);
+    writePracticeOutput(String(err && err.message ? err.message : err) + "\n", "error");
+    setPracticeState("Error", "error");
+  } finally {
+    if (id === practiceRunId) {
+      setPracticeBusy(false);
+      csharpAbort = null;
+      practiceCode.focus();
+    }
+  }
+}
+
 function stopPractice(showMessage) {
   const wasBusy = practiceBusy;
   practiceRunId += 1;
@@ -924,6 +1026,14 @@ function stopPractice(showMessage) {
     if (practiceWorker) {
       practiceWorker.terminate();
       practiceWorker = null;
+    }
+  } else if (practiceLang === "csharp") {
+    if (csharpAbort) {
+      const controller = csharpAbort;
+      csharpAbort = null;
+      try {
+        controller.abort();
+      } catch (_) {}
     }
   } else if (wasBusy) {
     disposeDartPad(practiceLang);
@@ -1136,13 +1246,142 @@ function handleGhReturn() {
   return true;
 }
 
+function showLoginError(message) {
+  if (!loginError) return;
+  if (message) {
+    loginError.textContent = message;
+    loginError.classList.remove("hidden");
+  } else {
+    loginError.textContent = "";
+    loginError.classList.add("hidden");
+  }
+}
+
+function updateSignInUi() {
+  if (userEmail) userEmail.classList.toggle("hidden", !appSession);
+  if (signOutBtn) signOutBtn.classList.toggle("hidden", !appSession);
+}
+
+function renderGoogleButton() {
+  if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+    showLoginError("Could not load Google sign-in.");
+    return;
+  }
+  window.google.accounts.id.initialize({
+    client_id: authConfig.google_client_id,
+    callback: onGoogleCredential,
+  });
+  window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
+    theme: "filled_black",
+    size: "large",
+    text: "signin_with",
+    width: 260,
+  });
+}
+
+function loadGoogleScript() {
+  if (window.google && window.google.accounts) {
+    renderGoogleButton();
+    return;
+  }
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.onload = renderGoogleButton;
+  script.onerror = () => showLoginError("Could not load Google sign-in.");
+  document.head.appendChild(script);
+}
+
+function showLoginGate() {
+  if (loginGate) loginGate.classList.remove("hidden");
+  if (!authConfig.google_client_id) {
+    showLoginError("Google sign-in is not configured on the server.");
+    return;
+  }
+  loadGoogleScript();
+}
+
+async function onGoogleCredential(response) {
+  showLoginError("");
+  try {
+    const res = await fetch(BACKEND_URL + "/api/auth/google", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: response.credential }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Sign-in failed.");
+    appSession = data.session;
+    try {
+      localStorage.setItem(APP_SESSION_KEY, appSession);
+    } catch (_) {}
+    if (userEmail) userEmail.textContent = data.email || "";
+    if (loginGate) loginGate.classList.add("hidden");
+    updateSignInUi();
+  } catch (err) {
+    showLoginError(String(err && err.message ? err.message : err));
+  }
+}
+
+function signOutNow() {
+  const session = appSession;
+  appSession = null;
+  try {
+    localStorage.removeItem(APP_SESSION_KEY);
+  } catch (_) {}
+  if (session) {
+    fetch(BACKEND_URL + "/api/auth/logout", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + session },
+    }).catch(() => {});
+  }
+  if (userEmail) userEmail.textContent = "";
+  updateSignInUi();
+  showLoginGate();
+}
+
+async function initAuth() {
+  try {
+    const res = await fetch(BACKEND_URL + "/api/auth/config");
+    if (res.ok) authConfig = await res.json();
+  } catch (_) {}
+
+  if (!authConfig.require_auth) {
+    updateSignInUi();
+    return;
+  }
+
+  if (appSession) {
+    try {
+      const res = await fetch(BACKEND_URL + "/api/auth/me", {
+        headers: { Authorization: "Bearer " + appSession },
+      });
+      if (res.ok) {
+        const me = await res.json();
+        if (userEmail) userEmail.textContent = me.email || "";
+        if (loginGate) loginGate.classList.add("hidden");
+        updateSignInUi();
+        return;
+      }
+    } catch (_) {}
+    appSession = null;
+    try {
+      localStorage.removeItem(APP_SESSION_KEY);
+    } catch (_) {}
+  }
+  updateSignInUi();
+  showLoginGate();
+}
+
 function openPractice() {
   applyPracticeLangChrome(practiceLang);
   updateGhUi();
   if (!practiceCode.value.trim()) {
     practiceCode.value = practiceDrafts[practiceLang] || PRACTICE_STARTERS[practiceLang];
   }
-  if (!practiceInput.value) practiceInput.value = PRACTICE_INPUT_STARTER;
+  if (!practiceInput.value && practiceLang === "python") {
+    practiceInput.value = PRACTICE_INPUT_STARTER;
+  }
   if (!practiceOutput.textContent) {
     clearPracticeOutput(practicePromptFor(practiceLang));
   }
@@ -1156,7 +1395,7 @@ function resetPractice() {
   stopPractice(false);
   practiceDrafts[practiceLang] = PRACTICE_STARTERS[practiceLang];
   practiceCode.value = PRACTICE_STARTERS[practiceLang];
-  practiceInput.value = PRACTICE_INPUT_STARTER;
+  practiceInput.value = practiceLang === "python" ? PRACTICE_INPUT_STARTER : "";
   showPracticeOutput(practiceLang !== "flutter");
   clearPracticeOutput(practicePromptFor(practiceLang));
   setPracticeState("Ready");
@@ -1167,6 +1406,10 @@ function resetPractice() {
 
 function runPractice() {
   if (practiceBusy) return;
+  if (practiceLang === "csharp") {
+    runCsharpPractice();
+    return;
+  }
   if (practiceLang !== "python") {
     runDartPractice(practiceLang);
     return;
@@ -1402,6 +1645,7 @@ practiceLangs.forEach((btn) => {
 });
 practiceGitHub.onclick = connectGh;
 practicePush.onclick = pushGh;
+signOutBtn.onclick = signOutNow;
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
   setPracticeInputPane(false);
@@ -1438,5 +1682,6 @@ function restore() {
 
 applyPracticeLangChrome(practiceLang);
 restore();
+initAuth();
 if (!handleGhReturn()) refreshGhUser();
 autoResize();

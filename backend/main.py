@@ -50,6 +50,15 @@ BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "").strip().rstrip("/")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
 GH_SESSION_TTL = 8 * 3600  # seconds; user just reconnects after this
 
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+ALLOWED_EMAILS = {
+    e.strip().lower()
+    for e in os.getenv("ALLOWED_EMAILS", "").replace(";", ",").replace(" ", ",").split(",")
+    if "@" in e
+}
+REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "0").strip() == "1"
+APP_SESSION_TTL = 7 * 24 * 3600
+
 SYSTEM_PROMPT = """You are CodeMentor — a patient, encouraging programming coach with ONE absolute, non-negotiable rule:
 
 NEVER WRITE CODE.
@@ -87,6 +96,29 @@ _client = None  # lazily-created OpenAI client, pointed at NVIDIA NIM
 # sends it as a Bearer header; the token lives in this process only.
 _oauth_states: dict = {}  # state -> expiry timestamp
 _gh_sessions: dict = {}  # session id -> {"token", "login", "created"}
+_app_sessions: dict = {}  # session id -> {"email", "name", "created"}
+
+
+def _sweep_sessions() -> None:
+    now = time.time()
+    for store, ttl in ((_gh_sessions, GH_SESSION_TTL), (_app_sessions, APP_SESSION_TTL)):
+        expired = [sid for sid, info in store.items() if info["created"] + ttl < now]
+        for sid in expired:
+            store.pop(sid, None)
+
+
+def _bearer(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    return header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+
+
+def _app_session(request: Request):
+    sid = _bearer(request)
+    info = _app_sessions.get(sid)
+    if not info or info["created"] + APP_SESSION_TTL < time.time():
+        _app_sessions.pop(sid, None)
+        return None
+    return info
 
 
 def _frontend_origin() -> str:
@@ -134,6 +166,69 @@ def _session_token(request: Request) -> str:
 def _clean_repo_name(raw: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip()).strip("-._")
     return name[:100]
+
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {
+        "google_client_id": GOOGLE_CLIENT_ID,
+        "require_auth": REQUIRE_AUTH,
+        "github_configured": bool(GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET),
+    }
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str
+
+
+@app.post("/api/auth/google")
+def auth_google(req: GoogleLoginRequest):
+    if not GOOGLE_CLIENT_ID or not ALLOWED_EMAILS:
+        raise HTTPException(
+            status_code=503,
+            detail="Google sign-in is not configured on the server.",
+        )
+    try:
+        with httpx.Client(timeout=15) as http:
+            res = http.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": req.credential},
+            )
+    except Exception:
+        raise HTTPException(status_code=502, detail="Could not verify the Google token.")
+    if res.status_code != 200:
+        raise HTTPException(status_code=401, detail="Google sign-in failed.")
+    data = res.json()
+    if data.get("aud") != GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=401, detail="Token was issued for a different app.")
+    if str(data.get("email_verified", "")).lower() != "true":
+        raise HTTPException(status_code=401, detail="The Google account email is not verified.")
+    email = str(data.get("email", "")).strip().lower()
+    if email not in ALLOWED_EMAILS:
+        raise HTTPException(status_code=403, detail="This email is not on the allowlist.")
+
+    _sweep_sessions()
+    sid = secrets.token_urlsafe(24)
+    _app_sessions[sid] = {
+        "email": email,
+        "name": str(data.get("name") or ""),
+        "created": time.time(),
+    }
+    return {"session": sid, "email": email, "name": _app_sessions[sid]["name"]}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    info = _app_session(request)
+    if not info:
+        raise HTTPException(status_code=401, detail="Not signed in.")
+    return {"email": info["email"], "name": info["name"]}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    _app_sessions.pop(_bearer(request), None)
+    return {"ok": True}
 
 
 @app.get("/auth/github/login")
@@ -396,9 +491,12 @@ def _event_stream(client: OpenAI, messages: List[dict]) -> Iterator[str]:
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
     if not req.messages:
         raise HTTPException(status_code=400, detail="messages must not be empty")
+
+    if REQUIRE_AUTH and not _app_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to use the tutor.")
 
     # Only user/assistant roles pass through; the system prompt is ours alone.
     history = [
