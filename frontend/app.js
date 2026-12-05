@@ -68,11 +68,11 @@ const practiceRun = document.getElementById("practiceRun");
 const practiceReset = document.getElementById("practiceReset");
 const practiceStop = document.getElementById("practiceStop");
 
-if (practiceStdinSAB && practiceInput.parentElement) {
-  practiceInput.parentElement.classList.add("hidden");
-  const body = practiceInput.closest(".practice-body");
-  if (body) body.classList.add("interactive");
-}
+const practiceBody = practiceDialog.querySelector(".practice-body");
+const practiceInputPane = practiceInput.closest(".practice-input-pane");
+const practiceInputLabel = practiceInputPane
+  ? practiceInputPane.querySelector(".practice-label")
+  : null;
 
 // ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
 // The backend strips fenced code before anything gets here, so we only need
@@ -550,6 +550,29 @@ function setPracticeBusy(on) {
   practiceCode.readOnly = on;
 }
 
+function practiceInputCount(code) {
+  const stripped = String(code)
+    .split("\n")
+    .map((line) => line.replace(/#.*$/, ""))
+    .join("\n");
+  const matches = stripped.match(/\binput\s*\(/g);
+  return matches ? matches.length : 0;
+}
+
+function syncPracticeInputPane() {
+  if (!practiceInputPane) return;
+  const count = practiceInputCount(practiceCode.value);
+  const showInput = count > 0 && !practiceStdinSAB;
+  practiceInputPane.classList.toggle("hidden", !showInput);
+  if (practiceBody) practiceBody.classList.toggle("interactive", !showInput);
+  if (practiceInputLabel) {
+    practiceInputLabel.textContent =
+      count > 1
+        ? `Input · ${count} lines for ${count} input() calls`
+        : "Input · one line per input()";
+  }
+}
+
 function answerPracticePrompt(promptText) {
   if (!practiceStdinSAB) return;
   const header = new Int32Array(practiceStdinSAB, 0, 2);
@@ -628,6 +651,7 @@ function openPractice() {
     clearPracticeOutput("Press Run to execute your Python code.\n");
   }
   if (!practiceDialog.open) practiceDialog.showModal();
+  syncPracticeInputPane();
   practiceCode.focus();
 }
 
@@ -638,6 +662,7 @@ function resetPractice() {
   clearPracticeOutput("Press Run to execute your Python code.\n");
   setPracticeState("Ready");
   setPracticeBusy(false);
+  syncPracticeInputPane();
   practiceCode.focus();
 }
 
@@ -848,6 +873,7 @@ practiceClose.onclick = () => practiceDialog.close();
 practiceRun.onclick = runPractice;
 practiceReset.onclick = resetPractice;
 practiceStop.onclick = () => stopPractice(true);
+practiceCode.addEventListener("input", syncPracticeInputPane);
 practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
