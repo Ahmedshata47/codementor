@@ -92,8 +92,13 @@ self.onmessage = async (event) => {
       batched: (text) => self.postMessage({ id, type: "stderr", text: text + "\n" }),
     });
 
-    await pyodide.runPythonAsync(code);
-    self.postMessage({ id, type: "done" });
+    const namespace = pyodide.toPy({});
+    try {
+      await pyodide.runPythonAsync(code, { globals: namespace });
+      self.postMessage({ id, type: "done" });
+    } finally {
+      namespace.destroy();
+    }
   } catch (err) {
     self.postMessage({
       id,
