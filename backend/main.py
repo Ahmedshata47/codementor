@@ -27,7 +27,7 @@ from typing import Iterator, List
 from urllib.parse import quote, urlencode
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, StreamingResponse
 from openai import OpenAI
@@ -181,8 +181,7 @@ class GoogleLoginRequest(BaseModel):
     credential: str
 
 
-@app.post("/api/auth/google")
-def auth_google(req: GoogleLoginRequest):
+def _verify_google_credential(credential: str):
     if not GOOGLE_CLIENT_ID or not ALLOWED_EMAILS:
         raise HTTPException(
             status_code=503,
@@ -192,7 +191,7 @@ def auth_google(req: GoogleLoginRequest):
         with httpx.Client(timeout=15) as http:
             res = http.get(
                 "https://oauth2.googleapis.com/tokeninfo",
-                params={"id_token": req.credential},
+                params={"id_token": credential},
             )
     except Exception:
         raise HTTPException(status_code=502, detail="Could not verify the Google token.")
@@ -206,15 +205,35 @@ def auth_google(req: GoogleLoginRequest):
     email = str(data.get("email", "")).strip().lower()
     if email not in ALLOWED_EMAILS:
         raise HTTPException(status_code=403, detail="This email is not on the allowlist.")
+    return email, str(data.get("name") or "")
 
+
+def _create_app_session(email: str, name: str) -> str:
     _sweep_sessions()
     sid = secrets.token_urlsafe(24)
-    _app_sessions[sid] = {
-        "email": email,
-        "name": str(data.get("name") or ""),
-        "created": time.time(),
-    }
-    return {"session": sid, "email": email, "name": _app_sessions[sid]["name"]}
+    _app_sessions[sid] = {"email": email, "name": name, "created": time.time()}
+    return sid
+
+
+@app.post("/api/auth/google")
+def auth_google(req: GoogleLoginRequest):
+    email, name = _verify_google_credential(req.credential)
+    sid = _create_app_session(email, name)
+    return {"session": sid, "email": email, "name": name}
+
+
+@app.post("/api/auth/google/callback")
+def auth_google_callback(request: Request, g_csrf_token: str = Form(""), credential: str = Form("")):
+    frontend = _frontend_origin()
+    cookie_csrf = request.cookies.get("g_csrf_token", "")
+    if not credential or not cookie_csrf or cookie_csrf != g_csrf_token:
+        return _github_redirect(frontend, "auth_error=" + quote("Google sign-in failed the security check."))
+    try:
+        email, name = _verify_google_credential(credential)
+    except HTTPException as exc:
+        return _github_redirect(frontend, "auth_error=" + quote(str(exc.detail)))
+    sid = _create_app_session(email, name)
+    return _github_redirect(frontend, "auth=" + sid)
 
 
 @app.get("/api/auth/me")

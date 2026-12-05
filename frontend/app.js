@@ -1270,6 +1270,8 @@ function renderGoogleButton() {
   window.google.accounts.id.initialize({
     client_id: authConfig.google_client_id,
     callback: onGoogleCredential,
+    ux_mode: "redirect",
+    login_uri: BACKEND_URL + "/api/auth/google/callback",
   });
   window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
     theme: "filled_black",
@@ -1321,6 +1323,27 @@ async function onGoogleCredential(response) {
   } catch (err) {
     showLoginError(String(err && err.message ? err.message : err));
   }
+}
+
+function handleAuthReturn() {
+  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+  if (!hash) return false;
+  const params = new URLSearchParams(hash);
+  const sid = params.get("auth");
+  const error = params.get("auth_error");
+  if (!sid && !error) return false;
+  window.history.replaceState(null, "", location.pathname + location.search);
+
+  if (sid) {
+    appSession = sid;
+    try {
+      localStorage.setItem(APP_SESSION_KEY, sid);
+    } catch (_) {}
+  }
+  updateSignInUi();
+  if (error) showLoginError(error);
+  if (sid) initAuth();
+  return true;
 }
 
 function signOutNow() {
@@ -1683,5 +1706,6 @@ function restore() {
 applyPracticeLangChrome(practiceLang);
 restore();
 initAuth();
+handleAuthReturn();
 if (!handleGhReturn()) refreshGhUser();
 autoResize();
