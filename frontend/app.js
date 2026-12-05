@@ -559,13 +559,16 @@ function practiceInputCount(code) {
   return matches ? matches.length : 0;
 }
 
-function syncPracticeInputPane() {
+function practiceNeedsInput() {
+  return !practiceStdinSAB && practiceInputCount(practiceCode.value) > 0;
+}
+
+function setPracticeInputPane(show) {
   if (!practiceInputPane) return;
-  const count = practiceInputCount(practiceCode.value);
-  const showInput = count > 0 && !practiceStdinSAB;
-  practiceInputPane.classList.toggle("hidden", !showInput);
-  if (practiceBody) practiceBody.classList.toggle("interactive", !showInput);
-  if (practiceInputLabel) {
+  practiceInputPane.classList.toggle("hidden", !show);
+  if (practiceBody) practiceBody.classList.toggle("interactive", !show);
+  if (show && practiceInputLabel) {
+    const count = practiceInputCount(practiceCode.value);
     practiceInputLabel.textContent =
       count > 1
         ? `Input · ${count} lines for ${count} input() calls`
@@ -651,7 +654,7 @@ function openPractice() {
     clearPracticeOutput("Press Run to execute your Python code.\n");
   }
   if (!practiceDialog.open) practiceDialog.showModal();
-  syncPracticeInputPane();
+  setPracticeInputPane(false);
   practiceCode.focus();
 }
 
@@ -662,7 +665,7 @@ function resetPractice() {
   clearPracticeOutput("Press Run to execute your Python code.\n");
   setPracticeState("Ready");
   setPracticeBusy(false);
-  syncPracticeInputPane();
+  setPracticeInputPane(false);
   practiceCode.focus();
 }
 
@@ -674,6 +677,17 @@ function runPractice() {
     clearPracticeOutput("(nothing to run)\n");
     setPracticeState("Empty", "error");
     return;
+  }
+
+  if (practiceNeedsInput()) {
+    if (practiceInputPane && practiceInputPane.classList.contains("hidden")) {
+      setPracticeInputPane(true);
+      setPracticeState("Add input, then Run");
+      practiceInput.focus();
+      return;
+    }
+  } else {
+    setPracticeInputPane(false);
   }
 
   practiceRunId += 1;
@@ -873,7 +887,7 @@ practiceClose.onclick = () => practiceDialog.close();
 practiceRun.onclick = runPractice;
 practiceReset.onclick = resetPractice;
 practiceStop.onclick = () => stopPractice(true);
-practiceCode.addEventListener("input", syncPracticeInputPane);
+practiceCode.addEventListener("input", () => setPracticeInputPane(false));
 practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
