@@ -20,13 +20,14 @@ const STARTERS = [
 
 const PRACTICE_STARTER = `# Your Python runs locally in this browser.
 # Press Run (or Ctrl+Enter) to execute.
-# stdin and network access are not available.
+# input() reads from the Input box, one line at a time.
 
-values = [2, 7, 11, 15]
-target = 9
-print("values:", values)
-print("target:", target)
+name = input("name: ")
+age = int(input("age: "))
+print(f"Hello, {name}! Next year you will be {age + 1}.")
 `;
+
+const PRACTICE_INPUT_STARTER = "Alice\n42";
 
 // ── STATE ─────────────────────────────────────────────────────────────────
 let conversations = [];
@@ -54,6 +55,7 @@ const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
 const practiceCode = document.getElementById("practiceCode");
+const practiceInput = document.getElementById("practiceInput");
 const practiceOutput = document.getElementById("practiceOutput");
 const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
@@ -593,6 +595,7 @@ function stopPractice(showMessage) {
 
 function openPractice() {
   if (!practiceCode.value.trim()) practiceCode.value = PRACTICE_STARTER;
+  if (!practiceInput.value) practiceInput.value = PRACTICE_INPUT_STARTER;
   if (!practiceOutput.textContent) {
     clearPracticeOutput("Press Run to execute your Python code.\n");
   }
@@ -603,6 +606,7 @@ function openPractice() {
 function resetPractice() {
   stopPractice(false);
   practiceCode.value = PRACTICE_STARTER;
+  practiceInput.value = PRACTICE_INPUT_STARTER;
   clearPracticeOutput("Press Run to execute your Python code.\n");
   setPracticeState("Ready");
   setPracticeBusy(false);
@@ -626,7 +630,11 @@ function runPractice() {
   setPracticeBusy(true);
 
   try {
-    ensurePracticeWorker().postMessage({ id, code });
+    ensurePracticeWorker().postMessage({
+      id,
+      code,
+      input: practiceInput.value,
+    });
   } catch (err) {
     writePracticeOutput("Could not start Python: " + (err.message || err) + "\n", "error");
     setPracticeState("Error", "error");

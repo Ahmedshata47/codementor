@@ -696,6 +696,10 @@ textarea:focus { border-color: var(--accent); }
   min-height: 0;
   display: grid;
   grid-template-columns: 1.06fr 0.94fr;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "code output"
+    "input input";
   gap: 14px;
   padding: 16px 20px;
 }
@@ -707,6 +711,10 @@ textarea:focus { border-color: var(--accent); }
   flex-direction: column;
   gap: 7px;
 }
+
+.practice-code-pane { grid-area: code; }
+.practice-output-pane { grid-area: output; }
+.practice-input-pane { grid-area: input; }
 
 .practice-label {
   color: var(--muted);
@@ -737,6 +745,27 @@ textarea:focus { border-color: var(--accent); }
 
 .practice-code:focus { border-color: var(--accent-2); }
 .practice-code[readonly] { opacity: 0.9; }
+
+.practice-input {
+  width: 100%;
+  min-height: 64px;
+  max-height: 110px;
+  resize: none;
+  white-space: pre;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0b0d12;
+  color: #dbe6ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.practice-input:focus { border-color: var(--accent-2); }
+.practice-input::placeholder { color: rgba(199, 210, 229, 0.4); }
 
 .practice-output-head {
   display: flex;
@@ -864,7 +893,11 @@ textarea:focus { border-color: var(--accent); }
 
   .practice-body {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(180px, 1fr) minmax(140px, 0.8fr);
+    grid-template-rows: minmax(180px, 1fr) auto minmax(140px, 0.8fr);
+    grid-template-areas:
+      "code"
+      "input"
+      "output";
     padding: 12px;
   }
 

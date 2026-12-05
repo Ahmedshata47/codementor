@@ -75,23 +75,29 @@
     </div>
 
     <div class="practice-body">
-      <label class="practice-pane">
+      <label class="practice-pane practice-code-pane">
         <span class="practice-label">Your code</span>
         <textarea id="practiceCode" class="practice-code" spellcheck="false"
           autocapitalize="off" autocomplete="off" wrap="off"></textarea>
       </label>
 
-      <div class="practice-pane">
+      <div class="practice-pane practice-output-pane">
         <div class="practice-output-head">
           <span class="practice-label">Output</span>
           <span id="practiceState" class="practice-state" role="status" aria-live="polite">Ready</span>
         </div>
         <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
       </div>
+
+      <label class="practice-pane practice-input-pane">
+        <span class="practice-label">Input · one line per input()</span>
+        <textarea id="practiceInput" class="practice-input" spellcheck="false"
+          autocapitalize="off" autocomplete="off" placeholder="One line per input() call"></textarea>
+      </label>
     </div>
 
     <div class="practice-foot">
-      <p class="practice-note">Python 3.14 · runs locally · no input/network</p>
+      <p class="practice-note">Python 3.14 · runs locally · stdin from Input · no network</p>
       <div class="practice-buttons">
         <button id="practiceReset" class="ghost" type="button">Reset</button>
         <button id="practiceStop" class="ghost practice-stop hidden" type="button">Stop</button>

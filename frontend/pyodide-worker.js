@@ -4,6 +4,8 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 
 let pyodidePromise = null;
 let initialized = false;
+let inputLines = [];
+let inputIndex = 0;
 
 function boot() {
   if (!pyodidePromise) {
@@ -12,8 +14,14 @@ function boot() {
   return pyodidePromise;
 }
 
+function prepareStdin(raw) {
+  const normalized = String(raw ?? "").replace(/\r\n/g, "\n");
+  inputLines = normalized === "" ? [] : normalized.replace(/\n$/, "").split("\n");
+  inputIndex = 0;
+}
+
 self.onmessage = async (event) => {
-  const { id, code } = event.data || {};
+  const { id, code, input } = event.data || {};
   if (!id) return;
 
   try {
@@ -24,6 +32,11 @@ self.onmessage = async (event) => {
     initialized = true;
     self.postMessage({ id, type: "running" });
 
+    prepareStdin(input);
+    pyodide.setStdin({
+      isatty: false,
+      stdin: () => (inputIndex < inputLines.length ? inputLines[inputIndex++] : null),
+    });
     pyodide.setStdout({
       batched: (text) => self.postMessage({ id, type: "stdout", text: text + "\n" }),
     });
