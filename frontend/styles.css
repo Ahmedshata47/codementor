@@ -715,6 +715,12 @@ textarea:focus { border-color: var(--accent); }
 .practice-code-pane { grid-area: code; }
 .practice-output-pane { grid-area: output; }
 .practice-input-pane { grid-area: input; }
+.practice-input-pane.hidden { display: none; }
+
+.practice-body.interactive {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "code output";
+}
 
 .practice-label {
   color: var(--muted);
@@ -899,6 +905,13 @@ textarea:focus { border-color: var(--accent); }
       "input"
       "output";
     padding: 12px;
+  }
+
+  .practice-body.interactive {
+    grid-template-rows: minmax(200px, 1fr) minmax(140px, 0.8fr);
+    grid-template-areas:
+      "code"
+      "output";
   }
 
   .practice-foot {

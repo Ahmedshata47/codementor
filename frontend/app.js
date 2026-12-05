@@ -20,7 +20,7 @@ const STARTERS = [
 
 const PRACTICE_STARTER = `# Your Python runs locally in this browser.
 # Press Run (or Ctrl+Enter) to execute.
-# input() reads from the Input box, one line at a time.
+# input() opens a browser prompt when the code needs it.
 
 name = input("name: ")
 age = int(input("age: "))
@@ -38,6 +38,12 @@ let autoScroll = true;
 let practiceWorker = null;
 let practiceRunId = 0;
 let practiceBusy = false;
+const practiceStdinSAB =
+  typeof SharedArrayBuffer !== "undefined" &&
+  typeof crossOriginIsolated !== "undefined" &&
+  crossOriginIsolated
+    ? new SharedArrayBuffer(8 + 65536)
+    : null;
 
 // ── ELEMENTS ──────────────────────────────────────────────────────────────
 const chat = document.getElementById("chat");
@@ -61,6 +67,12 @@ const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
 const practiceReset = document.getElementById("practiceReset");
 const practiceStop = document.getElementById("practiceStop");
+
+if (practiceStdinSAB && practiceInput.parentElement) {
+  practiceInput.parentElement.classList.add("hidden");
+  const body = practiceInput.closest(".practice-body");
+  if (body) body.classList.add("interactive");
+}
 
 // ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
 // The backend strips fenced code before anything gets here, so we only need
@@ -538,6 +550,20 @@ function setPracticeBusy(on) {
   practiceCode.readOnly = on;
 }
 
+function answerPracticePrompt(promptText) {
+  if (!practiceStdinSAB) return;
+  const header = new Int32Array(practiceStdinSAB, 0, 2);
+  const payload = new Uint8Array(practiceStdinSAB, 8);
+  const value = window.prompt(promptText || "Python input");
+  const line = value === null ? "" : value;
+  const bytes = new TextEncoder().encode(line + "\n");
+  payload.set(bytes.subarray(0, payload.length));
+  writePracticeOutput(line + "\n", "out");
+  Atomics.store(header, 1, Math.min(bytes.length, payload.length));
+  Atomics.store(header, 0, 2);
+  Atomics.notify(header, 0);
+}
+
 function handlePracticeMessage(msg) {
   if (!msg || msg.id !== practiceRunId) return;
 
@@ -549,6 +575,8 @@ function handlePracticeMessage(msg) {
     writePracticeOutput(msg.text, "out");
   } else if (msg.type === "stderr") {
     writePracticeOutput(msg.text, "error");
+  } else if (msg.type === "prompt") {
+    answerPracticePrompt(msg.text);
   } else if (msg.type === "done") {
     if (!practiceOutput.textContent) writePracticeOutput("(no output)\n", "out");
     setPracticeState("Done", "ok");
@@ -630,11 +658,9 @@ function runPractice() {
   setPracticeBusy(true);
 
   try {
-    ensurePracticeWorker().postMessage({
-      id,
-      code,
-      input: practiceInput.value,
-    });
+    const payload = { id, code, input: practiceInput.value };
+    if (practiceStdinSAB) payload.stdinSAB = practiceStdinSAB;
+    ensurePracticeWorker().postMessage(payload);
   } catch (err) {
     writePracticeOutput("Could not start Python: " + (err.message || err) + "\n", "error");
     setPracticeState("Error", "error");

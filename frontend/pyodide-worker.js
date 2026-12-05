@@ -6,6 +6,9 @@ let pyodidePromise = null;
 let initialized = false;
 let inputLines = [];
 let inputIndex = 0;
+let currentId = null;
+let lastStdout = "";
+let pendingLine = "";
 
 function boot() {
   if (!pyodidePromise) {
@@ -20,9 +23,39 @@ function prepareStdin(raw) {
   inputIndex = 0;
 }
 
+function setInteractiveStdin(pyodide, sab) {
+  const header = new Int32Array(sab, 0, 2);
+  const payload = new Uint8Array(sab, 8);
+  Atomics.store(header, 0, 0);
+  Atomics.store(header, 1, 0);
+
+  pyodide.setStdin({
+    isatty: false,
+    read(buf) {
+      const promptText = lastStdout.replace(/\r?\n$/, "");
+      self.postMessage({ id: currentId, type: "prompt", text: promptText });
+      Atomics.store(header, 0, 1);
+      while (true) {
+        if (Atomics.load(header, 0) === 2) {
+          const length = Atomics.load(header, 1);
+          if (length > 0) buf.set(payload.subarray(0, length));
+          Atomics.store(header, 0, 0);
+          lastStdout = "";
+          pendingLine = "";
+          return length;
+        }
+        Atomics.wait(header, 0, 1, 100);
+      }
+    },
+  });
+}
+
 self.onmessage = async (event) => {
-  const { id, code, input } = event.data || {};
+  const { id, code, input, stdinSAB } = event.data || {};
   if (!id) return;
+  currentId = id;
+  lastStdout = "";
+  pendingLine = "";
 
   try {
     if (!initialized) {
@@ -33,12 +66,27 @@ self.onmessage = async (event) => {
     self.postMessage({ id, type: "running" });
 
     prepareStdin(input);
-    pyodide.setStdin({
-      isatty: false,
-      stdin: () => (inputIndex < inputLines.length ? inputLines[inputIndex++] : null),
-    });
+    if (stdinSAB) {
+      setInteractiveStdin(pyodide, stdinSAB);
+    } else {
+      pyodide.setStdin({
+        isatty: false,
+        stdin: () => (inputIndex < inputLines.length ? inputLines[inputIndex++] : null),
+      });
+    }
+    const stdoutDecoder = new TextDecoder();
     pyodide.setStdout({
-      batched: (text) => self.postMessage({ id, type: "stdout", text: text + "\n" }),
+      write: (buffer) => {
+        const text = stdoutDecoder.decode(buffer, { stream: true });
+        if (text) {
+          pendingLine += text;
+          const nl = pendingLine.lastIndexOf("\n");
+          lastStdout = nl >= 0 ? pendingLine.slice(nl + 1) : pendingLine;
+          pendingLine = lastStdout;
+          self.postMessage({ id, type: "stdout", text });
+        }
+        return buffer.length;
+      },
     });
     pyodide.setStderr({
       batched: (text) => self.postMessage({ id, type: "stderr", text: text + "\n" }),
