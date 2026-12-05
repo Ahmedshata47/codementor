@@ -29,6 +29,48 @@ print(f"Hello, {name}! Next year you will be {age + 1}.")
 
 const PRACTICE_INPUT_STARTER = "Alice\n42";
 
+const PRACTICE_STARTERS = {
+  python: PRACTICE_STARTER,
+  dart: `void main() {
+  print('Hello from Dart!');
+}
+`,
+  flutter: `import 'package:flutter/material.dart';
+
+void main() => runApp(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(child: Text('Hello from Flutter')),
+        ),
+      ),
+    );
+`,
+};
+
+const PRACTICE_INTROS = {
+  python:
+    "Runs in your browser with Pyodide. First run downloads about 10 MB. Python input() opens a prompt when needed.",
+  dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB. Needs Chrome or Edge 130+.",
+  flutter:
+    "Runs Flutter in your browser. First run downloads about 37 MB. Needs Chrome or Edge 130+.",
+};
+
+const PRACTICE_NOTES = {
+  python: "Python 3.14 · runs locally · prompts for input · no network",
+  dart: "Dart · compiled in-browser · no server",
+  flutter: "Flutter web · compiled in-browser · no server",
+};
+
+const DART_WASM_VERSION = "0.7.0";
+const DART_WASM_SCRIPT =
+  "https://cdn.jsdelivr.net/npm/@live-codes/dart-wasm@" +
+  DART_WASM_VERSION +
+  "/dist/dart-wasm.iife.js";
+const DART_WASM_BASE =
+  "https://cdn.jsdelivr.net/npm/@live-codes/dart-wasm@" +
+  DART_WASM_VERSION +
+  "/dist/";
+
 // ── STATE ─────────────────────────────────────────────────────────────────
 let conversations = [];
 let currentId = null;
@@ -38,6 +80,14 @@ let autoScroll = true;
 let practiceWorker = null;
 let practiceRunId = 0;
 let practiceBusy = false;
+let practiceLang = "python";
+const practiceDrafts = {
+  python: PRACTICE_STARTER,
+  dart: PRACTICE_STARTERS.dart,
+  flutter: PRACTICE_STARTERS.flutter,
+};
+let dartWasmPromise = null;
+const dartPads = { dart: null, flutter: null };
 const practiceStdinSAB =
   typeof SharedArrayBuffer !== "undefined" &&
   typeof crossOriginIsolated !== "undefined" &&
@@ -67,6 +117,12 @@ const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
 const practiceReset = document.getElementById("practiceReset");
 const practiceStop = document.getElementById("practiceStop");
+const practiceIntro = document.getElementById("practiceIntro");
+const practiceNote = document.getElementById("practiceNote");
+const practiceOutputLabel = document.getElementById("practiceOutputLabel");
+const practicePreview = document.getElementById("practicePreview");
+const practiceSandbox = document.getElementById("practiceSandbox");
+const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
 
 const practiceBody = practiceDialog.querySelector(".practice-body");
 const practiceInputPane = practiceInput.closest(".practice-input-pane");
@@ -633,36 +689,189 @@ function ensurePracticeWorker() {
   return worker;
 }
 
-function stopPractice(showMessage) {
-  if (practiceWorker) {
-    practiceWorker.terminate();
-    practiceWorker = null;
+function practiceLangLabel(lang) {
+  if (lang === "flutter") return "Flutter";
+  if (lang === "dart") return "Dart";
+  return "Python";
+}
+
+function practicePromptFor(lang) {
+  if (lang === "flutter") return "Press Run to build and preview your Flutter app.\n";
+  return "Press Run to execute your " + practiceLangLabel(lang) + " code.\n";
+}
+
+function showPracticeOutput(show) {
+  if (practiceOutput) practiceOutput.classList.toggle("hidden", !show);
+  if (practicePreview) practicePreview.classList.toggle("hidden", show);
+}
+
+function applyPracticeLangChrome(lang) {
+  if (practiceIntro) practiceIntro.textContent = PRACTICE_INTROS[lang];
+  if (practiceNote) practiceNote.textContent = PRACTICE_NOTES[lang];
+  if (practiceOutputLabel) {
+    practiceOutputLabel.textContent = lang === "flutter" ? "Preview" : "Output";
   }
+  practiceLangs.forEach((btn) => {
+    const active = btn.dataset.lang === lang;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+}
+
+function setPracticeLang(lang) {
+  if (lang === practiceLang || !PRACTICE_STARTERS[lang]) return;
+  practiceDrafts[practiceLang] = practiceCode.value;
+  stopPractice(false);
+  practiceLang = lang;
+  applyPracticeLangChrome(lang);
+  practiceCode.value = practiceDrafts[lang] || PRACTICE_STARTERS[lang];
+  practiceInput.value = PRACTICE_INPUT_STARTER;
+  showPracticeOutput(lang !== "flutter");
+  clearPracticeOutput(practicePromptFor(lang));
+  setPracticeState("Ready");
+  setPracticeBusy(false);
+  setPracticeInputPane(false);
+  practiceCode.focus();
+}
+
+function loadDartWasm() {
+  if (window.DartWasm) return Promise.resolve(window.DartWasm);
+  if (!dartWasmPromise) {
+    dartWasmPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = DART_WASM_SCRIPT;
+      script.onload = () => {
+        if (window.DartWasm) resolve(window.DartWasm);
+        else reject(new Error("The Dart runtime did not initialize."));
+      };
+      script.onerror = () =>
+        reject(new Error("Could not load the Dart runtime. Check your connection."));
+      document.head.appendChild(script);
+    }).catch((err) => {
+      dartWasmPromise = null;
+      throw err;
+    });
+  }
+  return dartWasmPromise;
+}
+
+async function ensureDartPad(engine) {
+  if (dartPads[engine]) return dartPads[engine];
+  const DartWasm = await loadDartWasm();
+  const container = engine === "flutter" ? practicePreview : practiceSandbox;
+  const pad = await DartWasm.createDartpad({
+    engine,
+    baseUrl: DART_WASM_BASE,
+    container,
+    onConsole: ({ message }) => {
+      if (practiceLang === engine) writePracticeOutput(String(message) + "\n", "out");
+    },
+    onError: ({ message }) => {
+      if (practiceLang === engine) writePracticeOutput(String(message) + "\n", "error");
+    },
+  });
+  dartPads[engine] = pad;
+  return pad;
+}
+
+function disposeDartPad(engine) {
+  const pad = dartPads[engine];
+  dartPads[engine] = null;
+  if (!pad) return;
+  try {
+    pad.dispose();
+  } catch (_) {}
+}
+
+async function runDartPractice(engine) {
+  const code = practiceCode.value;
+  if (!code.trim()) {
+    showPracticeOutput(true);
+    clearPracticeOutput("(nothing to run)\n");
+    setPracticeState("Empty", "error");
+    return;
+  }
+
   practiceRunId += 1;
+  const id = practiceRunId;
+  practiceDrafts[engine] = code;
+  setPracticeInputPane(false);
+  showPracticeOutput(engine === "dart");
+  clearPracticeOutput("");
+  setPracticeState(engine === "flutter" ? "Building Flutter…" : "Compiling Dart…", "busy");
+  setPracticeBusy(true);
+
+  try {
+    const pad = await ensureDartPad(engine);
+    if (id !== practiceRunId) return;
+    setPracticeState("Running…", "busy");
+    const result = await pad.run(code);
+    if (id !== practiceRunId) return;
+    const log = result && result.log ? String(result.log).trim() : "";
+    if (log) {
+      showPracticeOutput(true);
+      writePracticeOutput(log + "\n", "error");
+      setPracticeState("Error", "error");
+    } else {
+      if (engine === "dart" && !practiceOutput.textContent) {
+        writePracticeOutput("(no output)\n", "out");
+      }
+      setPracticeState("Done", "ok");
+    }
+  } catch (err) {
+    if (id !== practiceRunId) return;
+    showPracticeOutput(true);
+    writePracticeOutput(String(err && err.message ? err.message : err) + "\n", "error");
+    setPracticeState("Error", "error");
+  } finally {
+    if (id === practiceRunId) {
+      setPracticeBusy(false);
+      practiceCode.focus();
+    }
+  }
+}
+
+function stopPractice(showMessage) {
   const wasBusy = practiceBusy;
+  practiceRunId += 1;
+  if (practiceLang === "python") {
+    if (practiceWorker) {
+      practiceWorker.terminate();
+      practiceWorker = null;
+    }
+  } else if (wasBusy) {
+    disposeDartPad(practiceLang);
+  }
   setPracticeBusy(false);
   if (showMessage && wasBusy) {
+    showPracticeOutput(true);
     writePracticeOutput("[stopped]\n", "error");
     setPracticeState("Stopped", "error");
   }
 }
 
 function openPractice() {
-  if (!practiceCode.value.trim()) practiceCode.value = PRACTICE_STARTER;
+  applyPracticeLangChrome(practiceLang);
+  if (!practiceCode.value.trim()) {
+    practiceCode.value = practiceDrafts[practiceLang] || PRACTICE_STARTERS[practiceLang];
+  }
   if (!practiceInput.value) practiceInput.value = PRACTICE_INPUT_STARTER;
   if (!practiceOutput.textContent) {
-    clearPracticeOutput("Press Run to execute your Python code.\n");
+    clearPracticeOutput(practicePromptFor(practiceLang));
   }
   if (!practiceDialog.open) practiceDialog.showModal();
+  showPracticeOutput(practiceLang !== "flutter");
   setPracticeInputPane(false);
   practiceCode.focus();
 }
 
 function resetPractice() {
   stopPractice(false);
-  practiceCode.value = PRACTICE_STARTER;
+  practiceDrafts[practiceLang] = PRACTICE_STARTERS[practiceLang];
+  practiceCode.value = PRACTICE_STARTERS[practiceLang];
   practiceInput.value = PRACTICE_INPUT_STARTER;
-  clearPracticeOutput("Press Run to execute your Python code.\n");
+  showPracticeOutput(practiceLang !== "flutter");
+  clearPracticeOutput(practicePromptFor(practiceLang));
   setPracticeState("Ready");
   setPracticeBusy(false);
   setPracticeInputPane(false);
@@ -671,6 +880,10 @@ function resetPractice() {
 
 function runPractice() {
   if (practiceBusy) return;
+  if (practiceLang !== "python") {
+    runDartPractice(practiceLang);
+    return;
+  }
 
   const code = practiceCode.value;
   if (!code.trim()) {
@@ -887,7 +1100,13 @@ practiceClose.onclick = () => practiceDialog.close();
 practiceRun.onclick = runPractice;
 practiceReset.onclick = resetPractice;
 practiceStop.onclick = () => stopPractice(true);
-practiceCode.addEventListener("input", () => setPracticeInputPane(false));
+practiceLangs.forEach((btn) => {
+  btn.onclick = () => setPracticeLang(btn.dataset.lang);
+});
+practiceCode.addEventListener("input", () => {
+  practiceDrafts[practiceLang] = practiceCode.value;
+  setPracticeInputPane(false);
+});
 practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
@@ -909,5 +1128,6 @@ function restore() {
   else startNewChat();
 }
 
+applyPracticeLangChrome(practiceLang);
 restore();
 autoResize();
