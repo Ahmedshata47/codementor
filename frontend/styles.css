@@ -656,6 +656,12 @@ textarea:focus { border-color: var(--accent); }
 
 .login-btn { display: grid; place-items: center; min-height: 44px; }
 
+.login-status {
+  margin: 12px 0 0 !important;
+  color: var(--muted) !important;
+  font-size: 0.78rem !important;
+}
+
 .login-error {
   margin: 14px 0 0 !important;
   color: #fca5a5 !important;

@@ -169,6 +169,7 @@ const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
 const loginGate = document.getElementById("loginGate");
+const loginWait = document.getElementById("loginWait");
 const loginError = document.getElementById("loginError");
 const userEmail = document.getElementById("userEmail");
 const signOutBtn = document.getElementById("signOut");
@@ -1249,6 +1250,7 @@ function handleGhReturn() {
 function showLoginError(message) {
   if (!loginError) return;
   if (message) {
+    if (loginWait) loginWait.classList.add("hidden");
     loginError.textContent = message;
     loginError.classList.remove("hidden");
   } else {
@@ -1279,6 +1281,7 @@ function renderGoogleButton() {
     text: "signin_with",
     width: 260,
   });
+  if (loginWait) loginWait.classList.add("hidden");
 }
 
 function loadGoogleScript() {
@@ -1296,6 +1299,8 @@ function loadGoogleScript() {
 
 function showLoginGate() {
   if (loginGate) loginGate.classList.remove("hidden");
+  const hasError = loginError && !loginError.classList.contains("hidden");
+  if (loginWait && !hasError) loginWait.classList.remove("hidden");
   if (!authConfig.google_client_id) {
     showLoginError("Google sign-in is not configured on the server.");
     return;
@@ -1370,6 +1375,8 @@ async function initAuth() {
   } catch (_) {}
 
   if (!authConfig.require_auth) {
+    if (loginGate) loginGate.classList.add("hidden");
+    if (loginWait) loginWait.classList.add("hidden");
     updateSignInUi();
     return;
   }
@@ -1383,6 +1390,7 @@ async function initAuth() {
         const me = await res.json();
         if (userEmail) userEmail.textContent = me.email || "";
         if (loginGate) loginGate.classList.add("hidden");
+        if (loginWait) loginWait.classList.add("hidden");
         updateSignInUi();
         return;
       }
