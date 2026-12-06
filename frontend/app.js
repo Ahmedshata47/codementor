@@ -659,6 +659,10 @@ function setPracticeBusy(on) {
 
 
 
+function csharpUsesStdin(code) {
+  return /\bConsole\s*\.\s*(ReadLine|ReadKey|Read)\s*\(/.test(String(code));
+}
+
 function codeUsesStdin(lang, code) {
   if (lang === "python") return /\binput\s*\(/.test(String(code));
   if (lang === "csharp") return csharpUsesStdin(code);

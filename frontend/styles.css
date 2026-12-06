@@ -904,6 +904,7 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .practice-gh { display: flex; gap: 8px; align-items: center; }
 .practice-gh-btn { display: inline-flex; align-items: center; gap: 8px; }
+.practice-gh-btn.hidden { display: none; }
 .gh-icon { flex: 0 0 auto; opacity: .9; }
 .practice-langs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(0,0,0,0.22); border: 1px solid rgba(140,180,255,0.1); }
 .practice-lang {
