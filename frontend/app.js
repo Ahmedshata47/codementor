@@ -16,7 +16,7 @@ const GH_PENDING_KEY = "codementor_practice_pending";
 const GH_REPO_KEY = "codementor_gh_repo";
 const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
-const PISTON_URL = "https://emkc.org/api/v2/piston/execute";
+const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -72,7 +72,7 @@ const PRACTICE_INTROS = {
   flutter:
     "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   csharp:
-    "Runs on a free public runner (Piston) — your code is sent to emkc.org and executed there, so it needs internet. Console input comes from the Input box.",
+    "Runs on a Piston runner (default: emkc.org). The public Piston API now requires whitelisting; host your own instance and set window.CODEMENTOR_PISTON_URL if needed. Your code is sent to that runner. Console input comes from the Input box.",
 };
 
 const DART_SDK_PACKAGES = new Set([
@@ -89,7 +89,7 @@ const PRACTICE_NOTES = {
   python: "Python 3.14 · runs locally · prompts for input/args · network for imports",
   dart: "Dart · compiled in-browser · no server",
   flutter: "Flutter web · compiled in-browser · no server",
-  csharp: "C# · executed on emkc.org (Piston) · input from the Input box",
+  csharp: "C# - executed on a Piston runner (emkc.org is whitelist-only now) - input from the Input box",
 };
 
 const DART_WASM_VERSION = "0.7.0";
@@ -1177,13 +1177,41 @@ async function pushGh() {
     localStorage.setItem(GH_FILE_KEY + lang, fileName);
   } catch (_) {}
 
-  const isPrivate = window.confirm(
-    'Create "' + repo + '" as a private repository? (Cancel = public)'
-  );
+  let isPrivate = true;
+  let repoExists = false;
+  try {
+    const checkRes = await fetch(BACKEND_URL + "/github/repo?name=" + encodeURIComponent(repo), {
+      headers: { Authorization: "Bearer " + ghSession },
+    });
+    const checkData = await checkRes.json().catch(() => ({}));
+    if (checkRes.status === 401) {
+      ghClearSession();
+      showPracticeOutput(true);
+      writePracticeOutput("GitHub session expired. Connect again.\n", "error");
+      setPracticeState("Error", "error");
+      return;
+    }
+    if (checkRes.ok && checkData.exists) {
+      repoExists = true;
+      isPrivate = !!checkData.private;
+    } else if (checkRes.ok) {
+      isPrivate = window.confirm(
+        'Create "' + repo + '" as a private repository? (Cancel = public)'
+      );
+    } else {
+      isPrivate = window.confirm(
+        'Create "' + repo + '" as a private repository? (Cancel = public)'
+      );
+    }
+  } catch (_) {
+    isPrivate = window.confirm(
+      'Create "' + repo + '" as a private repository? (Cancel = public)'
+    );
+  }
 
   const message =
-    "Practice " + practiceLangLabel(lang) + " — " + fileName + " — " + new Date().toISOString().slice(0, 10);
-  setPracticeState("Pushing…", "busy");
+    "Practice " + practiceLangLabel(lang) + " - " + fileName + " - " + new Date().toISOString().slice(0, 10);
+  setPracticeState("Pushing...", "busy");
 
   try {
     const res = await fetch(BACKEND_URL + "/github/push", {

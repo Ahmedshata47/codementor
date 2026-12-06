@@ -327,6 +327,30 @@ def github_logout(request: Request):
     return {"ok": True}
 
 
+@app.get("/github/repo")
+def github_repo(name: str = "", request: Request = None):
+    token = _session_token(request)
+    repo_name = _clean_repo_name(name)
+    if not repo_name:
+        raise HTTPException(status_code=400, detail="Repository name is required.")
+    headers = _gh_headers(token)
+    with httpx.Client(timeout=30) as http:
+        user_res = http.get("https://api.github.com/user", headers=headers)
+        if user_res.status_code == 401:
+            raise HTTPException(status_code=401, detail="GitHub token expired, connect again.")
+        if user_res.status_code != 200:
+            raise HTTPException(status_code=502, detail="Could not read the GitHub account.")
+        owner = user_res.json()["login"]
+        repo_full = f"{owner}/{repo_name}"
+        check = http.get(f"https://api.github.com/repos/{repo_full}", headers=headers)
+        if check.status_code == 200:
+            j = check.json()
+            return {"exists": True, "repo": repo_full, "private": bool(j.get("private", True))}
+        if check.status_code == 404:
+            return {"exists": False, "repo": repo_full}
+        raise HTTPException(status_code=502, detail="Could not check the repository.")
+
+
 class GitHubPushRequest(BaseModel):
     repo: str
     private: bool = True
