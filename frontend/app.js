@@ -977,7 +977,7 @@ async function runCsharpPractice() {
   setPracticeInputPane(false);
   showPracticeOutput(true);
   clearPracticeOutput("");
-  setPracticeState("Running C#…", "busy");
+  setPracticeState("Running C#...", "busy");
   setPracticeBusy(true);
   csharpAbort = new AbortController();
 
@@ -995,11 +995,31 @@ async function runCsharpPractice() {
     });
     if (id !== practiceRunId) return;
     const data = await res.json().catch(() => ({}));
+
     if (!res.ok) {
-      throw new Error(
-        (data && data.message) || "The C# runner failed (HTTP " + res.status + ")."
-      );
+      const msg = (data && (data.message || data.error)) || "";
+      const blocked = res.status === 401 || /whitelist|access denied|not authorized/i.test(msg);
+      if (blocked && PISTON_URL.includes("emkc.org")) {
+        setPracticeState("Trying backup runner...", "busy");
+        const wb = await fetch("https://wandbox.org/api/compile.json", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: csharpAbort.signal,
+          body: JSON.stringify({ compiler: "mono-6.12.0.199", code: code, stdin: practiceInput.value }),
+        });
+        if (id !== practiceRunId) return;
+        const w = await wb.json().catch(() => ({}));
+        if (!wb.ok) throw new Error("Backup C# runner failed (HTTP " + wb.status + ").");
+        const out = [w.compiler_error, w.compiler_output, w.program_output, w.program_error].filter(Boolean).join("");
+        if (out) writePracticeOutput(out.endsWith("\n") ? out : out + "\n", (w.program_error || w.compiler_error) ? "error" : "out");
+        else writePracticeOutput("(no output)\n", "out");
+        const failed = (w.status && w.status !== "0") || Boolean(w.compiler_error) || Boolean(w.program_error);
+        setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
+        return;
+      }
+      throw new Error(msg || "The C# runner failed (HTTP " + res.status + ").");
     }
+
     const run = data.run || {};
     const compile = data.compile;
     let text = "";
@@ -1109,10 +1129,12 @@ function ghRestorePendingPractice() {
   practiceDrafts[pending.lang] = pending.code || PRACTICE_STARTERS[pending.lang];
   applyPracticeLangChrome(practiceLang);
   practiceCode.value = practiceDrafts[pending.lang];
-  practiceInput.value = pending.input || PRACTICE_INPUT_STARTER;
+  practiceInput.value = pending.input || (practiceLang === "python" ? PRACTICE_INPUT_STARTER : "");
   showPracticeOutput(practiceLang !== "flutter");
   clearPracticeOutput(practicePromptFor(practiceLang));
   setPracticeState("Ready");
+  setPracticeBusy(false);
+  setPracticeInputPane(false);
   return true;
 }
 
