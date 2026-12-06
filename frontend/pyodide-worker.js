@@ -5,11 +5,18 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 let pyodidePromise = null;
 let initialized = false;
 let runnerReady = false;
+let mplPatched = false;
 let inputLines = [];
 let inputIndex = 0;
 let currentId = null;
 let lastStdout = "";
 let pendingLine = "";
+
+self.__codementorEmitImage = (dataUrl) => {
+  if (currentId && dataUrl) {
+    self.postMessage({ id: currentId, type: "image", dataUrl: String(dataUrl) });
+  }
+};
 
 function boot() {
   if (!pyodidePromise) {
@@ -51,16 +58,70 @@ function missingImportsScript(code) {
 function ensureRunner(pyodide) {
   if (runnerReady) return;
   pyodide.runPython(`
-import ast
+import ast, os
+os.environ["MPLBACKEND"] = "Agg"
 
-async def __codementor_run(source):
-    ns = {"__name__": "__main__", "__file__": "main.py"}
-    code = compile(source, "<exec>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, dont_inherit=True)
-    result = eval(code, ns, ns)
-    if result is not None and hasattr(result, "__await__"):
-        await result
+__codementor_nb_ns = {"__name__": "__main__", "__file__": "notebook.py"}
+
+def __codementor_reset_nb():
+    __codementor_nb_ns.clear()
+    __codementor_nb_ns.update({"__name__": "__main__", "__file__": "notebook.py"})
+
+async def __codementor_run(source, keep_state=False, echo_expr=False):
+    ns = __codementor_nb_ns if keep_state else {"__name__": "__main__", "__file__": "main.py"}
+    tree = ast.parse(source, filename="<exec>", mode="exec")
+    last_expr = None
+    if echo_expr and tree.body and isinstance(tree.body[-1], ast.Expr):
+        last_expr = ast.Expression(body=tree.body.pop().value)
+        ast.fix_missing_locations(last_expr)
+
+    if tree.body:
+        code = compile(tree, "<exec>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, dont_inherit=True)
+        result = eval(code, ns, ns)
+        if result is not None and hasattr(result, "__await__"):
+            await result
+
+    if last_expr is not None:
+        expr_code = compile(last_expr, "<exec>", "eval", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, dont_inherit=True)
+        val = eval(expr_code, ns, ns)
+        if val is not None and hasattr(val, "__await__"):
+            val = await val
+        if val is not None:
+            print(repr(val))
 `);
   runnerReady = true;
+}
+
+async function ensureMatplotlibAgg(pyodide, code) {
+  const needsMpl =
+    mplPatched ||
+    /\bmatplotlib\b|\bpyplot\b|\bplt\b/.test(String(code || ""));
+  if (!needsMpl) return;
+
+  try {
+    await pyodide.runPythonAsync(`
+import importlib.util, sys
+if "matplotlib" in sys.modules or importlib.util.find_spec("matplotlib") is not None:
+    import io, base64, js, matplotlib
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    def __codementor_flush_plots(*args, **kwargs):
+        fignums = list(plt.get_fignums())
+        for num in fignums:
+            fig = plt.figure(num)
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=140, bbox_inches="tight")
+            buf.seek(0)
+            b64 = base64.b64encode(buf.read()).decode("ascii")
+            js.__codementorEmitImage("data:image/png;base64," + b64)
+        if fignums:
+            plt.close("all")
+
+    plt.show = __codementor_flush_plots
+`);
+    mplPatched = true;
+  } catch (_) {}
 }
 
 async function loadImportedPackages(pyodide, code, id) {
@@ -146,7 +207,18 @@ function setInteractiveStdin(pyodide, sab) {
 }
 
 self.onmessage = async (event) => {
-  const { id, code, input, stdinSAB, args, promptStdin } = event.data || {};
+  const { id, type, code, input, stdinSAB, args, keepState, echoExpr } = event.data || {};
+  if (type === "reset") {
+    try {
+      if (initialized && runnerReady) {
+        const pyodide = await boot();
+        pyodide.runPython("__codementor_reset_nb()");
+      }
+      if (id) self.postMessage({ id, type: "reset-done" });
+    } catch (_) {}
+    return;
+  }
+
   if (!id) return;
   currentId = id;
   lastStdout = "";
@@ -159,7 +231,9 @@ self.onmessage = async (event) => {
     const pyodide = await boot();
     initialized = true;
 
+    ensureRunner(pyodide);
     await loadImportedPackages(pyodide, code, id);
+    await ensureMatplotlibAgg(pyodide, code);
 
     const argv = ["main.py"].concat(
       Array.isArray(args) ? args.map((value) => String(value)) : []
@@ -195,12 +269,15 @@ self.onmessage = async (event) => {
       batched: (text) => self.postMessage({ id, type: "stderr", text: text + "\n" }),
     });
 
-    ensureRunner(pyodide);
     pyodide.globals.set("__codementor_source", code);
+    pyodide.globals.set("__codementor_keep_state", Boolean(keepState));
+    pyodide.globals.set("__codementor_echo_expr", Boolean(echoExpr));
     const outcome = await pyodide.runPythonAsync(`
 __codementor_result = ""
 try:
-    await __codementor_run(__codementor_source)
+    await __codementor_run(__codementor_source, __codementor_keep_state, __codementor_echo_expr)
+    if "__codementor_flush_plots" in globals():
+        __codementor_flush_plots()
 except SystemExit as e:
     message = "" if e.code is None or isinstance(e.code, int) else str(e.code)
     __codementor_result = "exit:" + message

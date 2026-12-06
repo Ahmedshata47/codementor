@@ -17,6 +17,7 @@ const GH_REPO_KEY = "codementor_gh_repo";
 const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
 const PRACTICE_HINTS_KEY = "codementor_practice_hints";
+const PYTHON_MODE_KEY = "codementor_python_mode";
 const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
 
 const STARTERS = [
@@ -129,6 +130,31 @@ try {
   appSession = localStorage.getItem(APP_SESSION_KEY);
 } catch (_) {}
 let csharpAbort = null;
+let pythonMode = (() => {
+  try { return localStorage.getItem(PYTHON_MODE_KEY) === "notebook" ? "notebook" : "editor"; } catch (_) { return "editor"; }
+})();
+let nbCellSeq = 1;
+let nbExecCount = 0;
+let nbRunningCellId = null;
+let nbRunQueue = [];
+let nbCells = [
+  {
+    id: "nb-1",
+    code: "nums = [1, 2, 3, 4]\nsquares = [n ** 2 for n in nums]\nsquares",
+    exec: null,
+    text: "",
+    isError: false,
+    images: [],
+  },
+  {
+    id: "nb-2",
+    code: "print(\"Total:\", sum(squares))",
+    exec: null,
+    text: "",
+    isError: false,
+    images: [],
+  },
+];
 const practiceStdinSAB =
   typeof SharedArrayBuffer !== "undefined" &&
   typeof crossOriginIsolated !== "undefined" &&
@@ -153,6 +179,7 @@ const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
 const practiceCode = document.getElementById("practiceCode");
 const practiceOutput = document.getElementById("practiceOutput");
+const practicePlots = document.getElementById("practicePlots");
 const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
 const practiceReset = document.getElementById("practiceReset");
@@ -163,6 +190,15 @@ const practiceOutputLabel = document.getElementById("practiceOutputLabel");
 const practicePreview = document.getElementById("practicePreview");
 const practiceSandbox = document.getElementById("practiceSandbox");
 const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
+const pythonModeSwitch = document.getElementById("pythonModeSwitch");
+const pythonModeBtns = Array.from(document.querySelectorAll("[data-py-mode]"));
+const practiceNotebook = document.getElementById("practiceNotebook");
+const nbAddCellBtn = document.getElementById("nbAddCell");
+const nbRunAllBtn = document.getElementById("nbRunAll");
+const nbRestartBtn = document.getElementById("nbRestart");
+const nbClearOutputsBtn = document.getElementById("nbClearOutputs");
+const notebookState = document.getElementById("notebookState");
+const notebookCellsEl = document.getElementById("notebookCells");
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
 const practiceHintsToggle = document.getElementById("practiceHintsToggle");
@@ -634,20 +670,42 @@ function closeSidebar() {
 
 function clearPracticeOutput(text = "") {
   practiceOutput.textContent = text;
-  practiceOutput.classList.remove("has-error");
-  practiceOutput.scrollTop = 0;
+  practiceOutput.classList.remove("has-error", "hidden");
+  if (practicePlots) {
+    practicePlots.innerHTML = "";
+    practicePlots.classList.add("hidden");
+  }
+  const scrollWrap = practiceOutput.parentElement;
+  if (scrollWrap) scrollWrap.scrollTop = 0;
 }
 
 function writePracticeOutput(text, kind) {
+  practiceOutput.classList.remove("hidden");
   practiceOutput.textContent += text;
   if (kind === "error") practiceOutput.classList.add("has-error");
-  practiceOutput.scrollTop = practiceOutput.scrollHeight;
+  const scrollWrap = practiceOutput.parentElement;
+  if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
+}
+
+function appendPlotImage(container, dataUrl) {
+  if (!container || !dataUrl) return;
+  const img = document.createElement("img");
+  img.className = "practice-plot-img";
+  img.alt = "Python plot output";
+  img.src = dataUrl;
+  container.appendChild(img);
+  container.classList.remove("hidden");
 }
 
 function setPracticeState(text, tone) {
   practiceState.textContent = text;
   practiceState.classList.toggle("is-busy", tone === "busy");
   practiceState.classList.toggle("is-error", tone === "error");
+  if (notebookState) {
+    notebookState.textContent = text;
+    notebookState.classList.toggle("is-busy", tone === "busy");
+    notebookState.classList.toggle("is-error", tone === "error");
+  }
 }
 
 function setPracticeBusy(on) {
@@ -655,6 +713,13 @@ function setPracticeBusy(on) {
   practiceRun.disabled = on;
   practiceStop.classList.toggle("hidden", !on);
   practiceCode.readOnly = on;
+  if (nbRunAllBtn) nbRunAllBtn.disabled = on;
+  if (nbRestartBtn) nbRestartBtn.disabled = on;
+  if (notebookCellsEl) {
+    notebookCellsEl.querySelectorAll(".nb-run-btn").forEach((btn) => {
+      btn.disabled = on;
+    });
+  }
 }
 
 
@@ -707,7 +772,63 @@ function answerPracticePrompt(promptText) {
 }
 
 function handlePracticeMessage(msg) {
-  if (!msg || msg.id !== practiceRunId) return;
+  if (!msg) return;
+  if (msg.type === "reset-done") {
+    setPracticeState("Kernel restarted", "ok");
+    return;
+  }
+  if (msg.id !== practiceRunId) return;
+
+  if (nbRunningCellId) {
+    const cell = nbCells.find((c) => c.id === nbRunningCellId);
+    if (msg.type === "status") {
+      setPracticeState(msg.message, "busy");
+    } else if (msg.type === "running") {
+      setPracticeState("Running cell…", "busy");
+    } else if (msg.type === "stdout" && cell) {
+      cell.text += msg.text;
+      updateNotebookCellOutput(cell);
+    } else if (msg.type === "stderr" && cell) {
+      cell.text += msg.text;
+      cell.isError = true;
+      updateNotebookCellOutput(cell);
+    } else if (msg.type === "image" && cell) {
+      cell.images.push(msg.dataUrl);
+      updateNotebookCellOutput(cell);
+    } else if (msg.type === "prompt") {
+      answerPracticePrompt(msg.text);
+    } else if (msg.type === "done" || msg.type === "exited" || msg.type === "error") {
+      if (msg.type === "error" && cell) {
+        cell.text += String(msg.message || "Python failed.") + "\n";
+        cell.isError = true;
+      }
+      if (cell) {
+        nbExecCount += 1;
+        cell.exec = nbExecCount;
+        updateNotebookCellOutput(cell);
+      }
+      const prevId = nbRunningCellId;
+      nbRunningCellId = null;
+      const cellEl = notebookCellsEl && notebookCellsEl.querySelector(`[data-cell-id="${prevId}"]`);
+      if (cellEl) {
+        cellEl.classList.remove("is-running");
+        const execEl = cellEl.querySelector(".nb-exec");
+        if (execEl && cell) execEl.textContent = `[${cell.exec}]`;
+      }
+      if (msg.type === "error") {
+        nbRunQueue = [];
+        setPracticeState("Error", "error");
+        setPracticeBusy(false);
+      } else if (nbRunQueue.length) {
+        const nextId = nbRunQueue.shift();
+        runNotebookCell(nextId, false);
+      } else {
+        setPracticeState(msg.type === "exited" ? "Exited" : "Done", msg.type === "exited" ? undefined : "ok");
+        setPracticeBusy(false);
+      }
+    }
+    return;
+  }
 
   if (msg.type === "status") {
     setPracticeState(msg.message, "busy");
@@ -717,10 +838,16 @@ function handlePracticeMessage(msg) {
     writePracticeOutput(msg.text, "out");
   } else if (msg.type === "stderr") {
     writePracticeOutput(msg.text, "error");
+  } else if (msg.type === "image") {
+    appendPlotImage(practicePlots, msg.dataUrl);
+    const scrollWrap = practiceOutput.parentElement;
+    if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
   } else if (msg.type === "prompt") {
     answerPracticePrompt(msg.text);
   } else if (msg.type === "done") {
-    if (!practiceOutput.textContent) writePracticeOutput("(no output)\n", "out");
+    if (!practiceOutput.textContent && (!practicePlots || !practicePlots.children.length)) {
+      writePracticeOutput("(no output)\n", "out");
+    }
     setPracticeState("Done", "ok");
     setPracticeBusy(false);
     practiceCode.focus();
@@ -816,6 +943,46 @@ function showPracticeOutput(show) {
   if (practicePreview) practicePreview.classList.toggle("hidden", show);
 }
 
+function applyPythonModeChrome() {
+  const isNb = practiceLang === "python" && pythonMode === "notebook";
+  if (pythonModeSwitch) {
+    pythonModeSwitch.classList.toggle("hidden", practiceLang !== "python");
+  }
+  pythonModeBtns.forEach((btn) => {
+    const active = btn.dataset.pyMode === pythonMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  if (practiceBody) practiceBody.classList.toggle("hidden", isNb);
+  if (practiceNotebook) practiceNotebook.classList.toggle("hidden", !isNb);
+  if (practiceRun) {
+    practiceRun.innerHTML = "";
+    const icon = document.createElement("span");
+    icon.className = "run-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = "&#9654;";
+    practiceRun.append(icon, document.createTextNode(isNb ? " Run all" : " Run code"));
+  }
+  if (practiceNote) {
+    practiceNote.textContent = isNb ? "Python notebook (shared cell state)" : PRACTICE_NOTES[practiceLang];
+  }
+}
+
+function setPythonMode(mode) {
+  if (mode !== "editor" && mode !== "notebook") return;
+  if (pythonMode === mode) return;
+  hideSuggest();
+  stopPractice(false);
+  pythonMode = mode;
+  try { localStorage.setItem(PYTHON_MODE_KEY, mode); } catch (_) {}
+  applyPythonModeChrome();
+  if (mode === "notebook") {
+    renderNotebookCells();
+  } else {
+    practiceCode.focus();
+  }
+}
+
 function applyPracticeLangChrome(lang) {
   if (practiceIntro) practiceIntro.textContent = PRACTICE_INTROS[lang];
   if (practiceNote) practiceNote.textContent = PRACTICE_NOTES[lang];
@@ -827,6 +994,7 @@ function applyPracticeLangChrome(lang) {
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
   });
+  applyPythonModeChrome();
 }
 
 function setPracticeLang(lang) {
@@ -1103,6 +1271,9 @@ async function runCsharpPractice() {
 
 function stopPractice(showMessage) {
   const wasBusy = practiceBusy;
+  const wasNbCell = nbRunningCellId;
+  nbRunningCellId = null;
+  nbRunQueue = [];
   practiceRunId += 1;
   if (practiceLang === "python") {
     if (practiceWorker) {
@@ -1120,10 +1291,23 @@ function stopPractice(showMessage) {
   } else if (wasBusy) {
     disposeDartPad(practiceLang);
   }
+  if (wasNbCell && notebookCellsEl) {
+    const cellEl = notebookCellsEl.querySelector(`[data-cell-id="${wasNbCell}"]`);
+    if (cellEl) cellEl.classList.remove("is-running");
+  }
   setPracticeBusy(false);
   if (showMessage && wasBusy) {
-    showPracticeOutput(true);
-    writePracticeOutput("[stopped]\n", "error");
+    if (wasNbCell) {
+      const cell = nbCells.find((c) => c.id === wasNbCell);
+      if (cell) {
+        cell.text += "[stopped]\n";
+        cell.isError = true;
+        updateNotebookCellOutput(cell);
+      }
+    } else {
+      showPracticeOutput(true);
+      writePracticeOutput("[stopped]\n", "error");
+    }
     setPracticeState("Stopped", "error");
   }
 }
@@ -1163,11 +1347,18 @@ async function refreshGhUser() {
   updateGhUi();
 }
 
+function currentPracticeCode() {
+  if (practiceLang === "python" && pythonMode === "notebook") {
+    return nbCells.map((c) => "# %%\n" + c.code).join("\n\n");
+  }
+  return practiceCode.value;
+}
+
 function ghSavePendingPractice() {
   try {
     localStorage.setItem(
       GH_PENDING_KEY,
-      JSON.stringify({ lang: practiceLang, code: practiceCode.value })
+      JSON.stringify({ lang: practiceLang, code: currentPracticeCode() })
     );
   } catch (_) {}
 }
@@ -1234,7 +1425,7 @@ async function pushGh() {
     return;
   }
   if (practiceBusy) return;
-  const code = practiceCode.value;
+  const code = currentPracticeCode();
   if (!code.trim()) {
     setPracticeState("Empty", "error");
     return;
@@ -1529,12 +1720,20 @@ function openPractice() {
     clearPracticeOutput(practicePromptFor(practiceLang));
   }
   if (!practiceDialog.open) practiceDialog.showModal();
-  showPracticeOutput(practiceLang !== "flutter");
-  practiceCode.focus();
+  if (practiceLang === "python" && pythonMode === "notebook") {
+    renderNotebookCells();
+  } else {
+    showPracticeOutput(practiceLang !== "flutter");
+    practiceCode.focus();
+  }
 }
 
 function resetPractice() {
   stopPractice(false);
+  if (practiceLang === "python" && pythonMode === "notebook") {
+    restartNotebookKernel(true);
+    return;
+  }
   practiceDrafts[practiceLang] = PRACTICE_STARTERS[practiceLang];
   practiceCode.value = PRACTICE_STARTERS[practiceLang];
 
@@ -1543,6 +1742,53 @@ function resetPractice() {
   setPracticeState("Ready");
   setPracticeBusy(false);
   practiceCode.focus();
+}
+
+function runPythonWorker(code, keepState, echoExpr) {
+  let args = [];
+  if (practiceUsesArgv(code)) {
+    const raw = window.prompt(
+      "Command-line arguments (space-separated)",
+      practiceArgs
+    );
+    if (raw !== null) practiceArgs = raw;
+    args = raw === null ? [] : parsePracticeArgs(raw);
+  }
+
+  practiceRunId += 1;
+  const id = practiceRunId;
+  setPracticeState("Starting Python…", "busy");
+  setPracticeBusy(true);
+
+  try {
+    const payload = {
+      id,
+      code,
+      input: "",
+      args,
+      keepState: Boolean(keepState),
+      echoExpr: Boolean(echoExpr),
+      promptStdin: !practiceStdinSAB && codeUsesStdin("python", code),
+    };
+    if (practiceStdinSAB) payload.stdinSAB = practiceStdinSAB;
+    ensurePracticeWorker().postMessage(payload);
+  } catch (err) {
+    const msg = "Could not start Python: " + (err.message || err) + "\n";
+    if (nbRunningCellId) {
+      const cell = nbCells.find((c) => c.id === nbRunningCellId);
+      if (cell) {
+        cell.text += msg;
+        cell.isError = true;
+        updateNotebookCellOutput(cell);
+      }
+      nbRunningCellId = null;
+      nbRunQueue = [];
+    } else {
+      writePracticeOutput(msg, "error");
+    }
+    setPracticeState("Error", "error");
+    setPracticeBusy(false);
+  }
 }
 
 function runPractice() {
@@ -1555,6 +1801,10 @@ function runPractice() {
     runDartPractice(practiceLang);
     return;
   }
+  if (pythonMode === "notebook") {
+    runAllNotebookCells();
+    return;
+  }
 
   const code = practiceCode.value;
   if (!code.trim()) {
@@ -1562,31 +1812,260 @@ function runPractice() {
     setPracticeState("Empty", "error");
     return;
   }
-let args = [];
-  if (practiceUsesArgv(code)) {
-    const raw = window.prompt(
-      "Command-line arguments (space-separated)",
-      practiceArgs
-    );
-    if (raw !== null) practiceArgs = raw;
-    args = raw === null ? [] : parsePracticeArgs(raw);
-  }
-
-  practiceRunId += 1;
-  const id = practiceRunId;
   clearPracticeOutput("");
-  setPracticeState("Starting Python…", "busy");
-  setPracticeBusy(true);
+  runPythonWorker(code, false, false);
+}
 
-  try {
-    const payload = { id, code, input: "", args, promptStdin: !practiceStdinSAB && codeUsesStdin("python", code) };
-    if (practiceStdinSAB) payload.stdinSAB = practiceStdinSAB;
-    ensurePracticeWorker().postMessage(payload);
-  } catch (err) {
-    writePracticeOutput("Could not start Python: " + (err.message || err) + "\n", "error");
-    setPracticeState("Error", "error");
-    setPracticeBusy(false);
+// ── Python Notebook Mode ──────────────────────────────────────────────────
+function autoResizeCell(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = Math.max(76, el.scrollHeight) + "px";
+}
+
+function updateNotebookCellOutput(cell) {
+  if (!notebookCellsEl || !cell) return;
+  const cellEl = notebookCellsEl.querySelector(`[data-cell-id="${cell.id}"]`);
+  if (!cellEl) return;
+  const outWrap = cellEl.querySelector(".nb-cell-out");
+  const textEl = cellEl.querySelector(".nb-cell-text");
+  const plotsEl = cellEl.querySelector(".nb-cell-plots");
+  if (!outWrap || !textEl || !plotsEl) return;
+
+  textEl.textContent = cell.text || "";
+  textEl.classList.toggle("has-error", Boolean(cell.isError));
+  textEl.classList.toggle("hidden", !cell.text);
+  plotsEl.innerHTML = "";
+  (cell.images || []).forEach((src) => appendPlotImage(plotsEl, src));
+  plotsEl.classList.toggle("hidden", !(cell.images && cell.images.length));
+  outWrap.classList.toggle("hidden", !cell.text && !(cell.images && cell.images.length));
+}
+
+function addNotebookCell(afterId = null, initialCode = "", focusNew = true) {
+  nbCellSeq += 1;
+  const cell = {
+    id: "nb-" + Date.now() + "-" + nbCellSeq,
+    code: initialCode,
+    exec: null,
+    text: "",
+    isError: false,
+    images: [],
+  };
+  const idx = afterId ? nbCells.findIndex((c) => c.id === afterId) : -1;
+  if (idx >= 0) nbCells.splice(idx + 1, 0, cell);
+  else nbCells.push(cell);
+  renderNotebookCells(focusNew ? cell.id : null);
+  return cell;
+}
+
+function moveNotebookCell(cellId, delta) {
+  const idx = nbCells.findIndex((c) => c.id === cellId);
+  const next = idx + delta;
+  if (idx < 0 || next < 0 || next >= nbCells.length) return;
+  const [item] = nbCells.splice(idx, 1);
+  nbCells.splice(next, 0, item);
+  renderNotebookCells(cellId);
+}
+
+function deleteNotebookCell(cellId) {
+  if (nbCells.length <= 1 || nbRunningCellId === cellId) return;
+  nbCells = nbCells.filter((c) => c.id !== cellId);
+  renderNotebookCells();
+}
+
+function clearNotebookOutputs() {
+  nbCells.forEach((c) => {
+    c.exec = null;
+    c.text = "";
+    c.isError = false;
+    c.images = [];
+  });
+  nbExecCount = 0;
+  renderNotebookCells();
+  setPracticeState("Ready");
+}
+
+function restartNotebookKernel(resetCells = false) {
+  stopPractice(false);
+  if (resetCells) {
+    nbCells = [
+      {
+        id: "nb-" + Date.now(),
+        code: "# Write Python code in this cell and press Shift+Enter or Run\n",
+        exec: null,
+        text: "",
+        isError: false,
+        images: [],
+      },
+    ];
+  } else {
+    nbCells.forEach((c) => {
+      c.exec = null;
+    });
   }
+  nbExecCount = 0;
+  if (practiceWorker) {
+    practiceWorker.postMessage({ type: "reset" });
+  }
+  renderNotebookCells();
+  setPracticeState(resetCells ? "Ready" : "Kernel restarted", resetCells ? undefined : "ok");
+}
+
+function runNotebookCell(cellId, clearQueue = true) {
+  if (practiceBusy && clearQueue) return;
+  const cell = nbCells.find((c) => c.id === cellId);
+  if (!cell) return;
+  if (clearQueue) nbRunQueue = [];
+
+  if (!cell.code.trim()) {
+    if (nbRunQueue.length) {
+      runNotebookCell(nbRunQueue.shift(), false);
+    } else {
+      setPracticeBusy(false);
+      setPracticeState("Ready");
+    }
+    return;
+  }
+
+  cell.text = "";
+  cell.isError = false;
+  cell.images = [];
+  nbRunningCellId = cell.id;
+  updateNotebookCellOutput(cell);
+  const cellEl = notebookCellsEl && notebookCellsEl.querySelector(`[data-cell-id="${cell.id}"]`);
+  if (cellEl) {
+    cellEl.classList.add("is-running");
+    const execEl = cellEl.querySelector(".nb-exec");
+    if (execEl) execEl.textContent = "[*]";
+  }
+  runPythonWorker(cell.code, true, true);
+}
+
+function runAllNotebookCells() {
+  if (practiceBusy || !nbCells.length) return;
+  nbRunQueue = nbCells.slice(1).map((c) => c.id);
+  runNotebookCell(nbCells[0].id, false);
+}
+
+function renderNotebookCells(focusCellId = null) {
+  if (!notebookCellsEl) return;
+  hideSuggest();
+  notebookCellsEl.innerHTML = "";
+
+  nbCells.forEach((cell, idx) => {
+    const card = document.createElement("div");
+    card.className = "nb-cell" + (nbRunningCellId === cell.id ? " is-running" : "");
+    card.dataset.cellId = cell.id;
+
+    const head = document.createElement("div");
+    head.className = "nb-cell-head";
+
+    const exec = document.createElement("span");
+    exec.className = "nb-exec";
+    exec.textContent = nbRunningCellId === cell.id ? "[*]" : (cell.exec ? `[${cell.exec}]` : "[ ]");
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "nb-run-btn";
+    runBtn.textContent = "▶ Run";
+    runBtn.disabled = practiceBusy;
+    runBtn.onclick = () => runNotebookCell(cell.id, true);
+
+    const tools = document.createElement("div");
+    tools.className = "nb-cell-tools";
+
+    const mkBtn = (label, title, onClick, disabled = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "nb-icon-btn";
+      b.textContent = label;
+      b.title = title;
+      b.disabled = disabled;
+      b.onclick = onClick;
+      return b;
+    };
+
+    tools.append(
+      mkBtn("↑", "Move cell up", () => moveNotebookCell(cell.id, -1), idx === 0),
+      mkBtn("↓", "Move cell down", () => moveNotebookCell(cell.id, 1), idx === nbCells.length - 1),
+      mkBtn("+ Below", "Add cell below", () => addNotebookCell(cell.id, "", true)),
+      mkBtn("Delete", "Delete cell", () => deleteNotebookCell(cell.id), nbCells.length <= 1)
+    );
+
+    head.append(exec, runBtn, tools);
+
+    const wrap = document.createElement("div");
+    wrap.className = "nb-editor-wrap";
+
+    const ta = document.createElement("textarea");
+    ta.className = "nb-cell-code";
+    ta.spellcheck = false;
+    ta.autocapitalize = "off";
+    ta.autocomplete = "off";
+    ta.wrap = "off";
+    ta.setAttribute("aria-label", `Notebook cell ${idx + 1}`);
+    ta.value = cell.code;
+
+    ta.addEventListener("input", () => {
+      cell.code = ta.value;
+      autoResizeCell(ta);
+      updateSuggest(false, ta);
+    });
+    ta.addEventListener("focus", () => {
+      activeSuggestInput = ta;
+    });
+    ta.addEventListener("scroll", () => {
+      if (suggestItems.length && activeSuggestInput === ta) positionSuggest(ta.selectionStart, ta);
+    });
+    ta.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (activeSuggestInput === ta) hideSuggest();
+      }, 120);
+    });
+    ta.addEventListener("paste", (e) => {
+      e.preventDefault();
+      setPracticeState("Paste is off — type your code");
+    });
+    ta.addEventListener("drop", (e) => {
+      e.preventDefault();
+      setPracticeState("Paste is off — type your code");
+    });
+    ta.addEventListener("dragover", (e) => e.preventDefault());
+    ta.addEventListener("keydown", (e) => {
+      if (handleSuggestKeydown(e, ta)) return;
+      if (e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        hideSuggest();
+        const nextCell = nbCells[idx + 1] || addNotebookCell(cell.id, "", false);
+        runNotebookCell(cell.id, true);
+        const nextTa = notebookCellsEl.querySelector(`[data-cell-id="${nextCell.id}"] .nb-cell-code`);
+        if (nextTa) nextTa.focus();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        hideSuggest();
+        runNotebookCell(cell.id, true);
+      }
+    });
+
+    wrap.appendChild(ta);
+
+    const outWrap = document.createElement("div");
+    outWrap.className = "nb-cell-out";
+    const textEl = document.createElement("pre");
+    textEl.className = "nb-cell-text";
+    const plotsEl = document.createElement("div");
+    plotsEl.className = "nb-cell-plots";
+    outWrap.append(textEl, plotsEl);
+
+    card.append(head, wrap, outWrap);
+    notebookCellsEl.appendChild(card);
+
+    autoResizeCell(ta);
+    updateNotebookCellOutput(cell);
+    if (focusCellId === cell.id) ta.focus();
+  });
 }
 
 // ── SEND + SSE STREAM ─────────────────────────────────────────────────────
@@ -2466,10 +2945,26 @@ function ensureSuggestMirror() {
   return div;
 }
 
-function positionSuggest(caret) {
-  const surface = practiceSuggest.parentElement;
-  if (!surface) return;
-  const cs = getComputedStyle(practiceCode);
+let activeSuggestInput = practiceCode;
+
+function getCodeContextBeforeCaret(target, caret) {
+  const localBefore = target.value.slice(0, caret);
+  if (target === practiceCode) return localBefore;
+  const card = target.closest(".nb-cell");
+  const cellId = card ? card.dataset.cellId : null;
+  const idx = cellId ? nbCells.findIndex((c) => c.id === cellId) : -1;
+  if (idx <= 0) return localBefore;
+  const prior = nbCells.slice(0, idx).map((c) => c.code).join("\n");
+  return prior + "\n" + localBefore;
+}
+
+function positionSuggest(caret, target = activeSuggestInput || practiceCode) {
+  const surface = target.parentElement;
+  if (!surface || !practiceSuggest) return;
+  if (practiceSuggest.parentElement !== surface) {
+    surface.appendChild(practiceSuggest);
+  }
+  const cs = getComputedStyle(target);
   const mirror = ensureSuggestMirror();
   const props = [
     "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing",
@@ -2478,20 +2973,20 @@ function positionSuggest(caret) {
     "boxSizing", "tabSize",
   ];
   for (const prop of props) mirror.style[prop] = cs[prop];
-  mirror.style.width = practiceCode.clientWidth + "px";
-  mirror.textContent = practiceCode.value.slice(0, caret);
+  mirror.style.width = target.clientWidth + "px";
+  mirror.textContent = target.value.slice(0, caret);
   const marker = document.createElement("span");
   marker.textContent = "|";
   mirror.appendChild(marker);
 
   const lineH = parseFloat(cs.lineHeight) || 22;
-  const rawLeft = marker.offsetLeft - practiceCode.scrollLeft;
-  const rawTop = marker.offsetTop - practiceCode.scrollTop + lineH + 4;
+  const rawLeft = marker.offsetLeft - target.scrollLeft;
+  const rawTop = marker.offsetTop - target.scrollTop + lineH + 4;
   const maxLeft = Math.max(8, surface.clientWidth - practiceSuggest.offsetWidth - 8);
   const left = Math.max(8, Math.min(rawLeft, maxLeft));
   const popupH = practiceSuggest.offsetHeight || 180;
-  const top = rawTop + popupH > surface.clientHeight - 8
-    ? Math.max(8, marker.offsetTop - practiceCode.scrollTop - popupH - 4)
+  const top = target === practiceCode && rawTop + popupH > surface.clientHeight - 8
+    ? Math.max(8, marker.offsetTop - target.scrollTop - popupH - 4)
     : Math.max(8, rawTop);
 
   practiceSuggest.style.left = left + "px";
@@ -2508,10 +3003,14 @@ function hideSuggest() {
   }
 }
 
-function renderSuggest(items, prefixLen) {
+function renderSuggest(items, prefixLen, target = activeSuggestInput || practiceCode) {
   if (!practiceSuggest || !items.length) {
     hideSuggest();
     return;
+  }
+  activeSuggestInput = target;
+  if (practiceSuggest.parentElement !== target.parentElement && target.parentElement) {
+    target.parentElement.appendChild(practiceSuggest);
   }
   suggestItems = items;
   suggestPrefixLen = prefixLen;
@@ -2553,7 +3052,7 @@ function renderSuggest(items, prefixLen) {
   practiceSuggest.appendChild(foot);
 
   practiceSuggest.classList.remove("hidden");
-  positionSuggest(practiceCode.selectionStart);
+  positionSuggest(target.selectionStart, target);
 }
 
 function refreshSuggestSelection() {
@@ -2569,42 +3068,97 @@ function refreshSuggestSelection() {
 
 function acceptSuggest(idx = suggestIndex) {
   const item = suggestItems[idx];
-  if (!item) return;
-  const caret = practiceCode.selectionStart;
+  const target = activeSuggestInput || practiceCode;
+  if (!item || !target) return;
+  const caret = target.selectionStart;
   const start = caret - suggestPrefixLen;
-  const val = practiceCode.value;
-  practiceCode.value = val.slice(0, start) + item.insert + val.slice(practiceCode.selectionEnd);
+  const val = target.value;
+  target.value = val.slice(0, start) + item.insert + val.slice(target.selectionEnd);
   const nextCaret = start + item.insert.length - (item.cursorBack || 0);
-  practiceCode.focus();
-  practiceCode.setSelectionRange(nextCaret, nextCaret);
-  practiceDrafts[practiceLang] = practiceCode.value;
+  target.focus();
+  target.setSelectionRange(nextCaret, nextCaret);
+  if (target === practiceCode) {
+    practiceDrafts[practiceLang] = target.value;
+  } else {
+    const card = target.closest(".nb-cell");
+    const cell = card && nbCells.find((c) => c.id === card.dataset.cellId);
+    if (cell) cell.code = target.value;
+    autoResizeCell(target);
+  }
   hideSuggest();
 }
 
-function updateSuggest(allowEmpty = false) {
-  if (!practiceHintsEnabled || practiceCode.readOnly || practiceCode.selectionStart !== practiceCode.selectionEnd) {
+function updateSuggest(allowEmpty = false, target = activeSuggestInput || practiceCode) {
+  if (!target || !practiceHintsEnabled || target.readOnly || target.selectionStart !== target.selectionEnd) {
     hideSuggest();
     return;
   }
-  const ctx = resolveCompletionContext(practiceCode.value, practiceCode.selectionStart, practiceLang);
+  activeSuggestInput = target;
+  const fullBefore = getCodeContextBeforeCaret(target, target.selectionStart);
+  const ctx = resolveCompletionContext(fullBefore, fullBefore.length, practiceLang);
   const items = filterStartsWith(ctx.pool, ctx.prefix, allowEmpty || ctx.allowEmpty);
   if (!items.length) {
     hideSuggest();
     return;
   }
   suggestIndex = 0;
-  renderSuggest(items, ctx.prefix.length);
+  renderSuggest(items, ctx.prefix.length, target);
 }
 
+function handleSuggestKeydown(e, target) {
+  if (e.ctrlKey && e.code === "Space") {
+    e.preventDefault();
+    if (!practiceHintsEnabled) {
+      practiceHintsEnabled = true;
+      try { localStorage.setItem(PRACTICE_HINTS_KEY, "1"); } catch (_) {}
+      syncHintsToggle();
+    }
+    updateSuggest(true, target);
+    return true;
+  }
+  if (!suggestItems.length || activeSuggestInput !== target) return false;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    suggestIndex = (suggestIndex + 1) % suggestItems.length;
+    refreshSuggestSelection();
+    return true;
+  }
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    suggestIndex = (suggestIndex - 1 + suggestItems.length) % suggestItems.length;
+    refreshSuggestSelection();
+    return true;
+  }
+  if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    acceptSuggest(suggestIndex);
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    hideSuggest();
+    return true;
+  }
+  return false;
+}
+
+practiceCode.addEventListener("focus", () => {
+  activeSuggestInput = practiceCode;
+});
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
-  updateSuggest(false);
+  updateSuggest(false, practiceCode);
 });
 practiceCode.addEventListener("scroll", () => {
-  if (suggestItems.length) positionSuggest(practiceCode.selectionStart);
+  if (suggestItems.length && activeSuggestInput === practiceCode) {
+    positionSuggest(practiceCode.selectionStart, practiceCode);
+  }
 });
 practiceCode.addEventListener("blur", () => {
-  setTimeout(hideSuggest, 120);
+  setTimeout(() => {
+    if (activeSuggestInput === practiceCode) hideSuggest();
+  }, 120);
 });
 practiceCode.addEventListener("paste", (e) => {
   e.preventDefault();
@@ -2622,48 +3176,21 @@ practiceCode.addEventListener("keydown", (e) => {
     runPractice();
     return;
   }
-  if (e.ctrlKey && e.code === "Space") {
-    e.preventDefault();
-    if (!practiceHintsEnabled) {
-      practiceHintsEnabled = true;
-      try { localStorage.setItem(PRACTICE_HINTS_KEY, "1"); } catch (_) {}
-      syncHintsToggle();
-    }
-    updateSuggest(true);
-    return;
-  }
-  if (suggestItems.length) {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      suggestIndex = (suggestIndex + 1) % suggestItems.length;
-      refreshSuggestSelection();
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      suggestIndex = (suggestIndex - 1 + suggestItems.length) % suggestItems.length;
-      refreshSuggestSelection();
-      return;
-    }
-    if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      acceptSuggest(suggestIndex);
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      hideSuggest();
-      return;
-    }
-  }
+  handleSuggestKeydown(e, practiceCode);
 });
+pythonModeBtns.forEach((btn) => {
+  btn.onclick = () => setPythonMode(btn.dataset.pyMode);
+});
+if (nbAddCellBtn) nbAddCellBtn.onclick = () => addNotebookCell(null, "", true);
+if (nbRunAllBtn) nbRunAllBtn.onclick = runAllNotebookCells;
+if (nbRestartBtn) nbRestartBtn.onclick = () => restartNotebookKernel(false);
+if (nbClearOutputsBtn) nbClearOutputsBtn.onclick = clearNotebookOutputs;
 if (practiceHintsToggle) {
   practiceHintsToggle.onclick = () => {
     practiceHintsEnabled = !practiceHintsEnabled;
     try { localStorage.setItem(PRACTICE_HINTS_KEY, practiceHintsEnabled ? "1" : "0"); } catch (_) {}
     syncHintsToggle();
-    practiceCode.focus();
+    (activeSuggestInput || practiceCode).focus();
   };
 }
 practiceDialog.addEventListener("cancel", (e) => {

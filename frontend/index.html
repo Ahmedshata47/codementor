@@ -123,11 +123,17 @@
       </div>
 
       <div class="practice-toolbar">
-        <div class="practice-langs" role="tablist" aria-label="Language">
-          <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true"><span class="lang-dot"></span>Python</button>
-          <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false"><span class="lang-dot"></span>Dart</button>
-          <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false"><span class="lang-dot"></span>Flutter</button>
-          <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false"><span class="lang-dot"></span>C#</button>
+        <div class="practice-toolbar-left">
+          <div class="practice-langs" role="tablist" aria-label="Language">
+            <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true"><span class="lang-dot"></span>Python</button>
+            <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false"><span class="lang-dot"></span>Dart</button>
+            <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false"><span class="lang-dot"></span>Flutter</button>
+            <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false"><span class="lang-dot"></span>C#</button>
+          </div>
+          <div id="pythonModeSwitch" class="practice-mode-switch" role="group" aria-label="Python workspace mode">
+            <button class="mode-btn is-active" type="button" data-py-mode="editor" aria-pressed="true">Editor</button>
+            <button class="mode-btn" type="button" data-py-mode="notebook" aria-pressed="false">Notebook</button>
+          </div>
         </div>
         <div class="practice-gh">
           <button id="practiceHintsToggle" class="ghost practice-hints-btn is-on" type="button" aria-pressed="true" title="Toggle VS-style built-in function suggestions while typing">
@@ -163,12 +169,28 @@
             <span id="practiceState" class="practice-state" role="status" aria-live="polite">Ready</span>
           </div>
           <div class="pane-surface pane-surface-output">
-            <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
+            <div class="practice-output-scroll">
+              <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
+              <div id="practicePlots" class="practice-plots hidden" aria-live="polite"></div>
+            </div>
             <div id="practicePreview" class="practice-preview hidden"></div>
           </div>
         </div>
 
 
+      </div>
+
+      <div id="practiceNotebook" class="practice-notebook hidden">
+        <div class="notebook-bar">
+          <div class="notebook-actions">
+            <button id="nbAddCell" class="ghost nb-btn" type="button">+ Add cell</button>
+            <button id="nbRunAll" class="ghost nb-btn" type="button">&#9654; Run all</button>
+            <button id="nbRestart" class="ghost nb-btn" type="button">Restart kernel</button>
+            <button id="nbClearOutputs" class="ghost nb-btn" type="button">Clear outputs</button>
+          </div>
+          <span id="notebookState" class="practice-state" role="status" aria-live="polite">Ready</span>
+        </div>
+        <div id="notebookCells" class="notebook-cells"></div>
       </div>
 
       <div class="practice-foot">
