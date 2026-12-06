@@ -1777,135 +1777,503 @@ practiceLangs.forEach((btn) => {
 practiceGitHub.onclick = connectGh;
 practicePush.onclick = pushGh;
 signOutBtn.onclick = signOutNow;
-// ── Built-in function autocomplete for Code Practice ────────────────────────
+// ── VS-style Built-in & Object Method IntelliSense for Code Practice ───────
+const fn = (name, sig, doc, tag, cursorBack = 1, insert = name + "()") => ({
+  name, sig, doc, insert, cursorBack, tag,
+});
+const prop = (name, sig, doc, tag) => ({
+  name, sig, doc, insert: name, cursorBack: 0, tag,
+});
+
 const BUILTIN_HINTS = {
   python: [
-    { name: "print", sig: "print(*values, sep=' ', end='\\n')", doc: "Write values to standard output.", insert: "print()", cursorBack: 1, tag: "built-in" },
-    { name: "input", sig: "input(prompt='')", doc: "Read a line of text from the user.", insert: "input()", cursorBack: 1, tag: "built-in" },
-    { name: "len", sig: "len(obj)", doc: "Return the number of items in a sequence or collection.", insert: "len()", cursorBack: 1, tag: "built-in" },
-    { name: "range", sig: "range(start, stop, step=1)", doc: "Generate an immutable sequence of integers.", insert: "range()", cursorBack: 1, tag: "built-in" },
-    { name: "enumerate", sig: "enumerate(iterable, start=0)", doc: "Yield (index, item) pairs while iterating.", insert: "enumerate()", cursorBack: 1, tag: "built-in" },
-    { name: "zip", sig: "zip(*iterables)", doc: "Pair elements across multiple iterables in parallel.", insert: "zip()", cursorBack: 1, tag: "built-in" },
-    { name: "sorted", sig: "sorted(iterable, key=None, reverse=False)", doc: "Return a new sorted list from any iterable.", insert: "sorted()", cursorBack: 1, tag: "built-in" },
-    { name: "reversed", sig: "reversed(seq)", doc: "Return a reverse iterator over a sequence.", insert: "reversed()", cursorBack: 1, tag: "built-in" },
-    { name: "sum", sig: "sum(iterable, start=0)", doc: "Return the sum of numeric items.", insert: "sum()", cursorBack: 1, tag: "built-in" },
-    { name: "min", sig: "min(iterable, key=None)", doc: "Return the smallest item in an iterable.", insert: "min()", cursorBack: 1, tag: "built-in" },
-    { name: "max", sig: "max(iterable, key=None)", doc: "Return the largest item in an iterable.", insert: "max()", cursorBack: 1, tag: "built-in" },
-    { name: "abs", sig: "abs(x)", doc: "Return the absolute value of a number.", insert: "abs()", cursorBack: 1, tag: "built-in" },
-    { name: "round", sig: "round(number, ndigits=None)", doc: "Round a number to a given precision.", insert: "round()", cursorBack: 1, tag: "built-in" },
-    { name: "all", sig: "all(iterable)", doc: "Return True if every element in the iterable is truthy.", insert: "all()", cursorBack: 1, tag: "built-in" },
-    { name: "any", sig: "any(iterable)", doc: "Return True if at least one element is truthy.", insert: "any()", cursorBack: 1, tag: "built-in" },
-    { name: "map", sig: "map(func, iterable)", doc: "Apply a function lazily to every item.", insert: "map()", cursorBack: 1, tag: "built-in" },
-    { name: "filter", sig: "filter(func, iterable)", doc: "Keep items for which func returns True.", insert: "filter()", cursorBack: 1, tag: "built-in" },
-    { name: "list", sig: "list(iterable=())", doc: "Create a mutable list.", insert: "list()", cursorBack: 1, tag: "type" },
-    { name: "dict", sig: "dict(**kwargs)", doc: "Create a key-value dictionary.", insert: "dict()", cursorBack: 1, tag: "type" },
-    { name: "set", sig: "set(iterable=())", doc: "Create a collection of unique hashable items.", insert: "set()", cursorBack: 1, tag: "type" },
-    { name: "tuple", sig: "tuple(iterable=())", doc: "Create an immutable tuple.", insert: "tuple()", cursorBack: 1, tag: "type" },
-    { name: "int", sig: "int(x, base=10)", doc: "Convert a value or string to an integer.", insert: "int()", cursorBack: 1, tag: "type" },
-    { name: "float", sig: "float(x)", doc: "Convert a value or string to a floating-point number.", insert: "float()", cursorBack: 1, tag: "type" },
-    { name: "str", sig: "str(object='')", doc: "Convert an object to its string representation.", insert: "str()", cursorBack: 1, tag: "type" },
-    { name: "bool", sig: "bool(x)", doc: "Convert a value to True or False.", insert: "bool()", cursorBack: 1, tag: "type" },
-    { name: "isinstance", sig: "isinstance(obj, class_or_tuple)", doc: "Check if an object is an instance of a type.", insert: "isinstance()", cursorBack: 1, tag: "built-in" },
-    { name: "append", sig: "list.append(item)", doc: "Add an item to the end of a list in place.", insert: "append()", cursorBack: 1, tag: "method" },
-    { name: "extend", sig: "list.extend(iterable)", doc: "Append all items from an iterable to a list.", insert: "extend()", cursorBack: 1, tag: "method" },
-    { name: "pop", sig: "seq.pop(index=-1)", doc: "Remove and return an item by index or key.", insert: "pop()", cursorBack: 1, tag: "method" },
-    { name: "get", sig: "dict.get(key, default=None)", doc: "Safely look up a key without raising KeyError.", insert: "get()", cursorBack: 1, tag: "method" },
-    { name: "items", sig: "dict.items()", doc: "Return a view of (key, value) pairs.", insert: "items()", cursorBack: 0, tag: "method" },
-    { name: "keys", sig: "dict.keys()", doc: "Return a view of dictionary keys.", insert: "keys()", cursorBack: 0, tag: "method" },
-    { name: "values", sig: "dict.values()", doc: "Return a view of dictionary values.", insert: "values()", cursorBack: 0, tag: "method" },
-    { name: "split", sig: "str.split(sep=None, maxsplit=-1)", doc: "Split a string into a list of substrings.", insert: "split()", cursorBack: 1, tag: "method" },
-    { name: "join", sig: "sep.join(iterable)", doc: "Concatenate strings using sep as the delimiter.", insert: "join()", cursorBack: 1, tag: "method" },
-    { name: "strip", sig: "str.strip(chars=None)", doc: "Remove leading and trailing whitespace or chars.", insert: "strip()", cursorBack: 0, tag: "method" },
-    { name: "replace", sig: "str.replace(old, new, count=-1)", doc: "Return a copy with occurrences replaced.", insert: "replace()", cursorBack: 1, tag: "method" },
-    { name: "math.isqrt", sig: "math.isqrt(n)", doc: "Exact integer floor square root of a non-negative int.", insert: "math.isqrt()", cursorBack: 1, tag: "math" },
-    { name: "math.sqrt", sig: "math.sqrt(x)", doc: "Return the floating-point square root of x.", insert: "math.sqrt()", cursorBack: 1, tag: "math" },
-    { name: "math.ceil", sig: "math.ceil(x)", doc: "Smallest integer greater than or equal to x.", insert: "math.ceil()", cursorBack: 1, tag: "math" },
-    { name: "math.floor", sig: "math.floor(x)", doc: "Largest integer less than or equal to x.", insert: "math.floor()", cursorBack: 1, tag: "math" },
-    { name: "collections.Counter", sig: "collections.Counter(iterable)", doc: "Count hashable items into a frequency map.", insert: "collections.Counter()", cursorBack: 1, tag: "collections" },
-    { name: "collections.defaultdict", sig: "collections.defaultdict(default_factory)", doc: "Dictionary that auto-initializes missing keys.", insert: "collections.defaultdict()", cursorBack: 1, tag: "collections" },
-    { name: "collections.deque", sig: "collections.deque(iterable=())", doc: "Double-ended queue with O(1) ends.", insert: "collections.deque()", cursorBack: 1, tag: "collections" },
+    fn("abs", "abs(x)", "Return the absolute value of a number.", "built-in"),
+    fn("all", "all(iterable)", "Return True if every element in the iterable is truthy.", "built-in"),
+    fn("any", "any(iterable)", "Return True if at least one element is truthy.", "built-in"),
+    fn("bin", "bin(x)", "Convert an integer to a binary string prefixed with '0b'.", "built-in"),
+    fn("bool", "bool(x)", "Convert a value to True or False.", "type"),
+    fn("chr", "chr(i)", "Return the Unicode character for integer code point i.", "built-in"),
+    prop("collections", "collections", "Specialized container datatypes (Counter, deque, defaultdict).", "module"),
+    fn("dict", "dict(**kwargs)", "Create a key-value dictionary.", "type"),
+    fn("divmod", "divmod(a, b)", "Return the (quotient, remainder) tuple.", "built-in"),
+    fn("enumerate", "enumerate(iterable, start=0)", "Yield (index, item) pairs while iterating.", "built-in"),
+    fn("filter", "filter(func, iterable)", "Keep items for which func returns True.", "built-in"),
+    fn("float", "float(x)", "Convert a value or string to a floating-point number.", "type"),
+    fn("hex", "hex(x)", "Convert an integer to a lowercase hexadecimal string.", "built-in"),
+    fn("input", "input(prompt='')", "Read a line of text from standard input.", "built-in"),
+    fn("int", "int(x, base=10)", "Convert a value or string to an integer.", "type"),
+    fn("isinstance", "isinstance(obj, class_or_tuple)", "Check if an object is an instance of a type.", "built-in"),
+    fn("len", "len(obj)", "Return the number of items in a sequence or collection.", "built-in"),
+    fn("list", "list(iterable=())", "Create a mutable list.", "type"),
+    fn("map", "map(func, iterable)", "Apply a function lazily to every item.", "built-in"),
+    prop("math", "math", "Mathematical functions (isqrt, sqrt, ceil, floor, gcd).", "module"),
+    fn("max", "max(iterable, key=None)", "Return the largest item in an iterable.", "built-in"),
+    fn("min", "min(iterable, key=None)", "Return the smallest item in an iterable.", "built-in"),
+    fn("ord", "ord(c)", "Return the integer Unicode code point for a character.", "built-in"),
+    fn("pow", "pow(base, exp, mod=None)", "Raise base to exp (optionally modulo mod).", "built-in"),
+    fn("print", "print(*values, sep=' ', end='\\n')", "Write values to standard output.", "built-in"),
+    fn("range", "range(start, stop, step=1)", "Generate an immutable sequence of integers.", "built-in"),
+    fn("reversed", "reversed(seq)", "Return a reverse iterator over a sequence.", "built-in"),
+    fn("round", "round(number, ndigits=None)", "Round a number to a given precision.", "built-in"),
+    fn("set", "set(iterable=())", "Create a collection of unique hashable items.", "type"),
+    fn("sorted", "sorted(iterable, key=None, reverse=False)", "Return a new sorted list from any iterable.", "built-in"),
+    fn("str", "str(object='')", "Convert an object to its string representation.", "type"),
+    fn("sum", "sum(iterable, start=0)", "Return the sum of numeric items.", "built-in"),
+    fn("tuple", "tuple(iterable=())", "Create an immutable tuple.", "type"),
+    fn("type", "type(obj)", "Return the type of an object.", "built-in"),
+    fn("zip", "zip(*iterables)", "Pair elements across multiple iterables in parallel.", "built-in"),
   ],
   dart: [
-    { name: "print", sig: "print(Object? object)", doc: "Print an object's string representation to stdout.", insert: "print()", cursorBack: 1, tag: "core" },
-    { name: "stdin.readLineSync", sig: "stdin.readLineSync()", doc: "Read one line synchronously from standard input.", insert: "stdin.readLineSync()", cursorBack: 0, tag: "dart:io" },
-    { name: "int.parse", sig: "int.parse(String source)", doc: "Parse a string as an integer (throws on invalid).", insert: "int.parse()", cursorBack: 1, tag: "core" },
-    { name: "int.tryParse", sig: "int.tryParse(String source)", doc: "Parse an integer or return null if invalid.", insert: "int.tryParse()", cursorBack: 1, tag: "core" },
-    { name: "double.parse", sig: "double.parse(String source)", doc: "Parse a string as a double.", insert: "double.parse()", cursorBack: 1, tag: "core" },
-    { name: "double.tryParse", sig: "double.tryParse(String source)", doc: "Parse a double or return null if invalid.", insert: "double.tryParse()", cursorBack: 1, tag: "core" },
-    { name: "List.generate", sig: "List.generate(length, (i) => ...)", doc: "Generate a list of given length by index.", insert: "List.generate()", cursorBack: 1, tag: "List" },
-    { name: "List.filled", sig: "List.filled(length, fill)", doc: "Create a fixed-length list with a fill value.", insert: "List.filled()", cursorBack: 1, tag: "List" },
-    { name: "map", sig: "iterable.map((e) => ...)", doc: "Transform each element lazily into a new Iterable.", insert: "map()", cursorBack: 1, tag: "Iterable" },
-    { name: "where", sig: "iterable.where((e) => bool)", doc: "Filter elements matching a predicate.", insert: "where()", cursorBack: 1, tag: "Iterable" },
-    { name: "fold", sig: "iterable.fold(init, (acc, e) => ...)", doc: "Combine elements starting from an initial value.", insert: "fold()", cursorBack: 1, tag: "Iterable" },
-    { name: "reduce", sig: "iterable.reduce((a, b) => ...)", doc: "Combine elements of a non-empty iterable.", insert: "reduce()", cursorBack: 1, tag: "Iterable" },
-    { name: "forEach", sig: "iterable.forEach((e) => ...)", doc: "Invoke a callback for each element.", insert: "forEach()", cursorBack: 1, tag: "Iterable" },
-    { name: "any", sig: "iterable.any((e) => bool)", doc: "Check if at least one element matches.", insert: "any()", cursorBack: 1, tag: "Iterable" },
-    { name: "every", sig: "iterable.every((e) => bool)", doc: "Check if all elements satisfy the predicate.", insert: "every()", cursorBack: 1, tag: "Iterable" },
-    { name: "sort", sig: "list.sort([compare])", doc: "Sort a list in place.", insert: "sort()", cursorBack: 1, tag: "List" },
-    { name: "contains", sig: "collection.contains(element)", doc: "Return true if the element is present.", insert: "contains()", cursorBack: 1, tag: "method" },
-    { name: "split", sig: "str.split(pattern)", doc: "Split a string into a List<String>.", insert: "split()", cursorBack: 1, tag: "String" },
-    { name: "join", sig: "iterable.join(separator = '')", doc: "Join elements into one string.", insert: "join()", cursorBack: 1, tag: "Iterable" },
-    { name: "trim", sig: "str.trim()", doc: "Strip leading and trailing whitespace.", insert: "trim()", cursorBack: 0, tag: "String" },
-    { name: "putIfAbsent", sig: "map.putIfAbsent(key, () => val)", doc: "Look up key or compute and store its value.", insert: "putIfAbsent()", cursorBack: 1, tag: "Map" },
-    { name: "DateTime.now", sig: "DateTime.now()", doc: "Construct a DateTime for the current local time.", insert: "DateTime.now()", cursorBack: 0, tag: "core" },
+    prop("DateTime", "DateTime", "Date and time utilities.", "core"),
+    prop("List", "List", "Ordered collection utilities (generate, filled).", "core"),
+    prop("double", "double", "Double parsing utilities (parse, tryParse).", "core"),
+    prop("int", "int", "Integer parsing utilities (parse, tryParse).", "core"),
+    fn("print", "print(Object? object)", "Print an object's string representation to stdout.", "core"),
+    prop("stdin", "stdin", "Standard input stream (dart:io).", "dart:io"),
   ],
   flutter: [
-    { name: "MaterialApp", sig: "MaterialApp(home: ...)", doc: "Root widget providing Material theme and navigation.", insert: "MaterialApp()", cursorBack: 1, tag: "widget" },
-    { name: "Scaffold", sig: "Scaffold(appBar: ..., body: ...)", doc: "Implements the basic Material visual layout structure.", insert: "Scaffold()", cursorBack: 1, tag: "widget" },
-    { name: "AppBar", sig: "AppBar(title: Text(...))", doc: "Top Material application bar widget.", insert: "AppBar()", cursorBack: 1, tag: "widget" },
-    { name: "Center", sig: "Center(child: ...)", doc: "Center a single child widget within itself.", insert: "Center()", cursorBack: 1, tag: "layout" },
-    { name: "Container", sig: "Container(padding: ..., child: ...)", doc: "Convenience widget for painting, sizing, and positioning.", insert: "Container()", cursorBack: 1, tag: "layout" },
-    { name: "Column", sig: "Column(children: [...])", doc: "Arrange children vertically in a flex layout.", insert: "Column(children: [])", cursorBack: 2, tag: "layout" },
-    { name: "Row", sig: "Row(children: [...])", doc: "Arrange children horizontally in a flex layout.", insert: "Row(children: [])", cursorBack: 2, tag: "layout" },
-    { name: "Expanded", sig: "Expanded(child: ...)", doc: "Expand a child inside a Row or Column to fill space.", insert: "Expanded()", cursorBack: 1, tag: "layout" },
-    { name: "SizedBox", sig: "SizedBox(width: ..., height: ...)", doc: "Fixed-size box or spacer between widgets.", insert: "SizedBox()", cursorBack: 1, tag: "layout" },
-    { name: "Padding", sig: "Padding(padding: ..., child: ...)", doc: "Inset a child widget by the given EdgeInsets.", insert: "Padding()", cursorBack: 1, tag: "layout" },
-    { name: "ListView.builder", sig: "ListView.builder(itemCount: ..., itemBuilder: ...)", doc: "Lazily build a scrollable list of items.", insert: "ListView.builder()", cursorBack: 1, tag: "scroll" },
-    { name: "SingleChildScrollView", sig: "SingleChildScrollView(child: ...)", doc: "Make a single overflowing child scrollable.", insert: "SingleChildScrollView()", cursorBack: 1, tag: "scroll" },
-    { name: "Text", sig: "Text('...', style: TextStyle(...))", doc: "Display a run of styled text.", insert: "Text()", cursorBack: 1, tag: "widget" },
-    { name: "ElevatedButton", sig: "ElevatedButton(onPressed: ..., child: ...)", doc: "Material elevated action button.", insert: "ElevatedButton()", cursorBack: 1, tag: "input" },
-    { name: "TextField", sig: "TextField(controller: ..., decoration: ...)", doc: "Material text input field.", insert: "TextField()", cursorBack: 1, tag: "input" },
-    { name: "Icon", sig: "Icon(Icons.star, size: 24)", doc: "Render a Material glyph icon.", insert: "Icon()", cursorBack: 1, tag: "widget" },
-    { name: "Card", sig: "Card(child: ...)", doc: "Material surface card with rounded corners and elevation.", insert: "Card()", cursorBack: 1, tag: "widget" },
-    { name: "setState", sig: "setState(() { ... })", doc: "Notify Flutter to rebuild this StatefulWidget.", insert: "setState(() {})", cursorBack: 2, tag: "state" },
-    { name: "EdgeInsets.all", sig: "EdgeInsets.all(double value)", doc: "Equal insets on all four sides.", insert: "EdgeInsets.all()", cursorBack: 1, tag: "geometry" },
-    { name: "EdgeInsets.symmetric", sig: "EdgeInsets.symmetric(horizontal: ..., vertical: ...)", doc: "Symmetrical horizontal and vertical insets.", insert: "EdgeInsets.symmetric()", cursorBack: 1, tag: "geometry" },
-    { name: "TextStyle", sig: "TextStyle(fontSize: ..., fontWeight: ...)", doc: "Define font size, weight, and color for Text.", insert: "TextStyle()", cursorBack: 1, tag: "style" },
-    { name: "MainAxisAlignment", sig: "MainAxisAlignment.center", doc: "Align children along the main axis of Row/Column.", insert: "MainAxisAlignment.", cursorBack: 0, tag: "enum" },
-    { name: "CrossAxisAlignment", sig: "CrossAxisAlignment.start", doc: "Align children along the cross axis of Row/Column.", insert: "CrossAxisAlignment.", cursorBack: 0, tag: "enum" },
-    { name: "StatelessWidget", sig: "class MyWidget extends StatelessWidget", doc: "Immutable widget without mutable internal state.", insert: "StatelessWidget", cursorBack: 0, tag: "class" },
-    { name: "StatefulWidget", sig: "class MyWidget extends StatefulWidget", doc: "Widget whose State can change over its lifetime.", insert: "StatefulWidget", cursorBack: 0, tag: "class" },
+    fn("AppBar", "AppBar(title: Text(...))", "Top Material application bar widget.", "widget"),
+    fn("Card", "Card(child: ...)", "Material surface card with rounded corners and elevation.", "widget"),
+    fn("Center", "Center(child: ...)", "Center a single child widget within itself.", "layout"),
+    prop("Colors", "Colors", "Material Design color palette constants.", "style"),
+    fn("Column", "Column(children: [...])", "Arrange children vertically in a flex layout.", "layout", 2, "Column(children: [])"),
+    fn("Container", "Container(padding: ..., child: ...)", "Convenience widget for painting, sizing, and positioning.", "layout"),
+    prop("CrossAxisAlignment", "CrossAxisAlignment", "Align children along the cross axis.", "enum"),
+    prop("EdgeInsets", "EdgeInsets", "Padding and margin offsets (all, symmetric, only).", "geometry"),
+    fn("ElevatedButton", "ElevatedButton(onPressed: ..., child: ...)", "Material elevated action button.", "input"),
+    fn("Expanded", "Expanded(child: ...)", "Expand a child inside a Row or Column to fill space.", "layout"),
+    prop("FontWeight", "FontWeight", "Font thickness constants (bold, w500, w600).", "style"),
+    fn("Icon", "Icon(Icons.star, size: 24)", "Render a Material glyph icon.", "widget"),
+    prop("Icons", "Icons", "Material icon constants.", "widget"),
+    prop("ListView", "ListView", "Scrollable list widgets (ListView.builder).", "scroll"),
+    prop("MainAxisAlignment", "MainAxisAlignment", "Align children along the main axis.", "enum"),
+    fn("MaterialApp", "MaterialApp(home: ...)", "Root widget providing Material theme and navigation.", "widget"),
+    fn("Padding", "Padding(padding: ..., child: ...)", "Inset a child widget by the given EdgeInsets.", "layout"),
+    fn("Row", "Row(children: [...])", "Arrange children horizontally in a flex layout.", "layout", 2, "Row(children: [])"),
+    fn("Scaffold", "Scaffold(appBar: ..., body: ...)", "Implements the basic Material visual layout structure.", "widget"),
+    fn("SingleChildScrollView", "SingleChildScrollView(child: ...)", "Make a single overflowing child scrollable.", "scroll"),
+    fn("SizedBox", "SizedBox(width: ..., height: ...)", "Fixed-size box or spacer between widgets.", "layout"),
+    prop("StatefulWidget", "StatefulWidget", "Widget whose State can change over its lifetime.", "class"),
+    prop("StatelessWidget", "StatelessWidget", "Immutable widget without mutable internal state.", "class"),
+    fn("Text", "Text('...', style: TextStyle(...))", "Display a run of styled text.", "widget"),
+    fn("TextField", "TextField(controller: ..., decoration: ...)", "Material text input field.", "input"),
+    fn("TextStyle", "TextStyle(fontSize: ..., fontWeight: ...)", "Define font size, weight, and color for Text.", "style"),
+    fn("setState", "setState(() { ... })", "Notify Flutter to rebuild this StatefulWidget.", "state", 2, "setState(() {})"),
   ],
   csharp: [
-    { name: "Console.WriteLine", sig: "Console.WriteLine(value)", doc: "Write a value followed by a newline to stdout.", insert: "Console.WriteLine()", cursorBack: 1, tag: "System" },
-    { name: "Console.Write", sig: "Console.Write(value)", doc: "Write a value to stdout without a trailing newline.", insert: "Console.Write()", cursorBack: 1, tag: "System" },
-    { name: "Console.ReadLine", sig: "Console.ReadLine()", doc: "Read the next line of characters from stdin.", insert: "Console.ReadLine()", cursorBack: 0, tag: "System" },
-    { name: "int.Parse", sig: "int.Parse(string s)", doc: "Convert a string representation to a 32-bit integer.", insert: "int.Parse()", cursorBack: 1, tag: "System" },
-    { name: "int.TryParse", sig: "int.TryParse(string s, out int result)", doc: "Safely parse an int without throwing on invalid input.", insert: "int.TryParse()", cursorBack: 1, tag: "System" },
-    { name: "double.Parse", sig: "double.Parse(string s)", doc: "Convert a string to a double-precision float.", insert: "double.Parse()", cursorBack: 1, tag: "System" },
-    { name: "Convert.ToInt32", sig: "Convert.ToInt32(value)", doc: "Convert a base type or string to a 32-bit integer.", insert: "Convert.ToInt32()", cursorBack: 1, tag: "System" },
-    { name: "Math.Max", sig: "Math.Max(val1, val2)", doc: "Return the larger of two numbers.", insert: "Math.Max()", cursorBack: 1, tag: "Math" },
-    { name: "Math.Min", sig: "Math.Min(val1, val2)", doc: "Return the smaller of two numbers.", insert: "Math.Min()", cursorBack: 1, tag: "Math" },
-    { name: "Math.Abs", sig: "Math.Abs(value)", doc: "Return the absolute value of a number.", insert: "Math.Abs()", cursorBack: 1, tag: "Math" },
-    { name: "Math.Sqrt", sig: "Math.Sqrt(double d)", doc: "Return the square root of a number.", insert: "Math.Sqrt()", cursorBack: 1, tag: "Math" },
-    { name: "Math.Pow", sig: "Math.Pow(double x, double y)", doc: "Raise x to the power y.", insert: "Math.Pow()", cursorBack: 1, tag: "Math" },
-    { name: "string.IsNullOrEmpty", sig: "string.IsNullOrEmpty(value)", doc: "Check whether a string is null or empty.", insert: "string.IsNullOrEmpty()", cursorBack: 1, tag: "String" },
-    { name: "string.IsNullOrWhiteSpace", sig: "string.IsNullOrWhiteSpace(value)", doc: "Check if a string is null, empty, or whitespace.", insert: "string.IsNullOrWhiteSpace()", cursorBack: 1, tag: "String" },
-    { name: "string.Join", sig: "string.Join(separator, values)", doc: "Join elements of a sequence with a separator.", insert: "string.Join()", cursorBack: 1, tag: "String" },
-    { name: "Split", sig: "str.Split(separator)", doc: "Split a string into an array of substrings.", insert: "Split()", cursorBack: 1, tag: "String" },
-    { name: "Trim", sig: "str.Trim()", doc: "Remove leading and trailing whitespace.", insert: "Trim()", cursorBack: 0, tag: "String" },
-    { name: "Substring", sig: "str.Substring(startIndex, length)", doc: "Extract a substring from this instance.", insert: "Substring()", cursorBack: 1, tag: "String" },
-    { name: "Contains", sig: "collection.Contains(item)", doc: "Determine whether an element exists.", insert: "Contains()", cursorBack: 1, tag: "method" },
-    { name: "Array.Sort", sig: "Array.Sort(array)", doc: "Sort the elements of a one-dimensional array in place.", insert: "Array.Sort()", cursorBack: 1, tag: "Array" },
-    { name: "Array.Reverse", sig: "Array.Reverse(array)", doc: "Reverse the order of elements in an array.", insert: "Array.Reverse()", cursorBack: 1, tag: "Array" },
-    { name: "Enumerable.Range", sig: "Enumerable.Range(start, count)", doc: "Generate a sequence of integral numbers.", insert: "Enumerable.Range()", cursorBack: 1, tag: "LINQ" },
-    { name: "Select", sig: "seq.Select(x => ...)", doc: "Project each element of a sequence into a new form.", insert: "Select()", cursorBack: 1, tag: "LINQ" },
-    { name: "Where", sig: "seq.Where(x => bool)", doc: "Filter a sequence based on a predicate.", insert: "Where()", cursorBack: 1, tag: "LINQ" },
-    { name: "OrderBy", sig: "seq.OrderBy(x => key)", doc: "Sort elements in ascending order by key.", insert: "OrderBy()", cursorBack: 1, tag: "LINQ" },
-    { name: "TryGetValue", sig: "dict.TryGetValue(key, out value)", doc: "Safely get a dictionary value if the key exists.", insert: "TryGetValue()", cursorBack: 1, tag: "Dictionary" },
-    { name: "StringBuilder", sig: "new StringBuilder()", doc: "Mutable string buffer for efficient repeated appends.", insert: "StringBuilder()", cursorBack: 1, tag: "System.Text" },
+    prop("Array", "Array", "Static array helpers (Sort, Reverse, IndexOf).", "System"),
+    prop("Console", "Console", "Standard input/output (WriteLine, Write, ReadLine).", "System"),
+    prop("Convert", "Convert", "Type conversion helpers (ToInt32, ToDouble).", "System"),
+    prop("Dictionary", "Dictionary<TKey, TValue>", "Generic key-value hash table.", "Collections", 0, "Dictionary<>()"),
+    prop("Enumerable", "Enumerable", "LINQ sequence generators (Range, Repeat).", "LINQ"),
+    prop("HashSet", "HashSet<T>", "Generic collection of unique elements.", "Collections", 0, "HashSet<>()"),
+    prop("List", "List<T>", "Generic dynamically-sized list.", "Collections", 0, "List<>()"),
+    prop("Math", "Math", "Mathematical functions (Max, Min, Abs, Sqrt, Pow).", "System"),
+    fn("StringBuilder", "StringBuilder()", "Mutable string buffer for efficient repeated appends.", "System.Text"),
+    prop("double", "double", "Double parsing helpers (Parse, TryParse).", "System"),
+    prop("int", "int", "32-bit integer parsing helpers (Parse, TryParse).", "System"),
+    prop("string", "string", "String helpers (IsNullOrEmpty, Join).", "System"),
   ],
 };
+
+const TYPE_METHODS = {
+  python: {
+    list: [
+      fn("append", "append(item)", "Add an item to the end of the list in place.", "list"),
+      fn("clear", "clear()", "Remove all items from the list.", "list", 0),
+      fn("copy", "copy()", "Return a shallow copy of the list.", "list", 0),
+      fn("count", "count(value)", "Return the number of occurrences of value.", "list"),
+      fn("extend", "extend(iterable)", "Append all items from an iterable to the list.", "list"),
+      fn("index", "index(value, start=0)", "Return index of first occurrence of value.", "list"),
+      fn("insert", "insert(index, item)", "Insert an item before index.", "list"),
+      fn("pop", "pop(index=-1)", "Remove and return item at index (default last).", "list"),
+      fn("remove", "remove(value)", "Remove first occurrence of value.", "list"),
+      fn("reverse", "reverse()", "Reverse the elements of the list in place.", "list", 0),
+      fn("sort", "sort(key=None, reverse=False)", "Sort the list in place.", "list"),
+    ],
+    dict: [
+      fn("clear", "clear()", "Remove all items from the dictionary.", "dict", 0),
+      fn("copy", "copy()", "Return a shallow copy of the dictionary.", "dict", 0),
+      fn("fromkeys", "fromkeys(iterable, value=None)", "Create a new dictionary with keys from iterable.", "dict"),
+      fn("get", "get(key, default=None)", "Return value for key if present, else default.", "dict"),
+      fn("items", "items()", "Return a view of (key, value) pairs.", "dict", 0),
+      fn("keys", "keys()", "Return a view of the dictionary's keys.", "dict", 0),
+      fn("pop", "pop(key, default)", "Remove key and return its value.", "dict"),
+      fn("popitem", "popitem()", "Remove and return the last (key, value) pair.", "dict", 0),
+      fn("setdefault", "setdefault(key, default=None)", "Get key value, or insert default if missing.", "dict"),
+      fn("update", "update(other)", "Update dictionary with key-value pairs from other.", "dict"),
+      fn("values", "values()", "Return a view of the dictionary's values.", "dict", 0),
+    ],
+    set: [
+      fn("add", "add(elem)", "Add an element to the set.", "set"),
+      fn("clear", "clear()", "Remove all elements from the set.", "set", 0),
+      fn("copy", "copy()", "Return a shallow copy of the set.", "set", 0),
+      fn("difference", "difference(*others)", "Return elements in this set not in others.", "set"),
+      fn("discard", "discard(elem)", "Remove elem if present without raising KeyError.", "set"),
+      fn("intersection", "intersection(*others)", "Return elements common to all sets.", "set"),
+      fn("issubset", "issubset(other)", "Return True if every element is in other.", "set"),
+      fn("issuperset", "issuperset(other)", "Return True if this set contains every element of other.", "set"),
+      fn("pop", "pop()", "Remove and return an arbitrary set element.", "set", 0),
+      fn("remove", "remove(elem)", "Remove elem (raises KeyError if missing).", "set"),
+      fn("symmetric_difference", "symmetric_difference(other)", "Return elements in either set, not both.", "set"),
+      fn("union", "union(*others)", "Return a new set with elements from all sets.", "set"),
+      fn("update", "update(*others)", "Add elements from all others into this set.", "set"),
+    ],
+    str: [
+      fn("capitalize", "capitalize()", "Return copy with first character capitalized.", "str", 0),
+      fn("count", "count(sub, start=0)", "Count non-overlapping occurrences of sub.", "str"),
+      fn("endswith", "endswith(suffix)", "Return True if string ends with suffix.", "str"),
+      fn("find", "find(sub, start=0)", "Return lowest index of sub, or -1 if not found.", "str"),
+      fn("format", "format(*args, **kwargs)", "Format string placeholders.", "str"),
+      fn("index", "index(sub, start=0)", "Like find(), but raises ValueError if missing.", "str"),
+      fn("isalnum", "isalnum()", "Return True if all characters are alphanumeric.", "str", 0),
+      fn("isalpha", "isalpha()", "Return True if all characters are alphabetic.", "str", 0),
+      fn("isdigit", "isdigit()", "Return True if all characters are digits.", "str", 0),
+      fn("islower", "islower()", "Return True if cased characters are lowercase.", "str", 0),
+      fn("isspace", "isspace()", "Return True if all characters are whitespace.", "str", 0),
+      fn("isupper", "isupper()", "Return True if cased characters are uppercase.", "str", 0),
+      fn("join", "join(iterable)", "Concatenate strings using this string as separator.", "str"),
+      fn("lower", "lower()", "Return a copy converted to lowercase.", "str", 0),
+      fn("lstrip", "lstrip(chars=None)", "Strip leading whitespace or chars.", "str", 0),
+      fn("replace", "replace(old, new, count=-1)", "Return a copy with old replaced by new.", "str"),
+      fn("rfind", "rfind(sub)", "Return highest index of sub, or -1.", "str"),
+      fn("rstrip", "rstrip(chars=None)", "Strip trailing whitespace or chars.", "str", 0),
+      fn("split", "split(sep=None, maxsplit=-1)", "Split string into a list of substrings.", "str"),
+      fn("splitlines", "splitlines(keepends=False)", "Split string at line boundaries.", "str", 0),
+      fn("startswith", "startswith(prefix)", "Return True if string starts with prefix.", "str"),
+      fn("strip", "strip(chars=None)", "Strip leading and trailing whitespace or chars.", "str", 0),
+      fn("title", "title()", "Return titlecased version of the string.", "str", 0),
+      fn("upper", "upper()", "Return a copy converted to uppercase.", "str", 0),
+      fn("zfill", "zfill(width)", "Pad numeric string on the left with zeros.", "str"),
+    ],
+    tuple: [
+      fn("count", "count(value)", "Return number of occurrences of value.", "tuple"),
+      fn("index", "index(value, start=0)", "Return first index of value.", "tuple"),
+    ],
+    deque: [
+      fn("append", "append(x)", "Add x to the right side of the deque.", "deque"),
+      fn("appendleft", "appendleft(x)", "Add x to the left side of the deque.", "deque"),
+      fn("clear", "clear()", "Remove all elements from the deque.", "deque", 0),
+      fn("copy", "copy()", "Create a shallow copy of the deque.", "deque", 0),
+      fn("count", "count(x)", "Count deque elements equal to x.", "deque"),
+      fn("extend", "extend(iterable)", "Extend right side with elements from iterable.", "deque"),
+      fn("extendleft", "extendleft(iterable)", "Extend left side with elements from iterable.", "deque"),
+      fn("pop", "pop()", "Remove and return an element from the right side.", "deque", 0),
+      fn("popleft", "popleft()", "Remove and return an element from the left side.", "deque", 0),
+      fn("reverse", "reverse()", "Reverse elements of the deque in place.", "deque", 0),
+      fn("rotate", "rotate(n=1)", "Rotate the deque n steps to the right.", "deque"),
+    ],
+  },
+  dart: {
+    List: [
+      fn("add", "add(value)", "Append value to the end of the list.", "List"),
+      fn("addAll", "addAll(iterable)", "Append all elements of iterable to the list.", "List"),
+      fn("any", "any((e) => bool)", "Check if at least one element matches.", "Iterable"),
+      fn("clear", "clear()", "Remove all objects from this list.", "List", 0),
+      fn("contains", "contains(element)", "Return true if the element is present.", "Iterable"),
+      fn("every", "every((e) => bool)", "Check if all elements satisfy the predicate.", "Iterable"),
+      fn("firstWhere", "firstWhere((e) => bool)", "Return the first element matching the predicate.", "Iterable"),
+      fn("fold", "fold(init, (acc, e) => ...)", "Combine elements starting from an initial value.", "Iterable"),
+      fn("forEach", "forEach((e) => ...)", "Invoke a callback for each element.", "Iterable"),
+      fn("indexOf", "indexOf(element, [start = 0])", "Return first index of element, or -1.", "List"),
+      fn("insert", "insert(index, element)", "Insert element at position index.", "List"),
+      prop("isEmpty", "isEmpty", "True if this collection has no elements.", "Iterable"),
+      prop("isNotEmpty", "isNotEmpty", "True if this collection has at least one element.", "Iterable"),
+      fn("join", "join([separator = ''])", "Join elements into a String.", "Iterable"),
+      prop("length", "length", "Number of objects in this list.", "List"),
+      fn("map", "map((e) => ...)", "Transform each element lazily into a new Iterable.", "Iterable"),
+      fn("reduce", "reduce((a, b) => ...)", "Combine elements of a non-empty iterable.", "Iterable"),
+      fn("remove", "remove(value)", "Remove first occurrence of value.", "List"),
+      fn("removeAt", "removeAt(index)", "Remove and return object at index.", "List"),
+      fn("removeLast", "removeLast()", "Remove and return the last object in the list.", "List", 0),
+      prop("reversed", "reversed", "An Iterable of the objects in reverse order.", "List"),
+      fn("sort", "sort([compare])", "Sort this list in place.", "List"),
+      fn("toList", "toList()", "Create a List containing the elements.", "Iterable", 0),
+      fn("toSet", "toSet()", "Create a Set containing the unique elements.", "Iterable", 0),
+      fn("where", "where((e) => bool)", "Filter elements matching a predicate.", "Iterable"),
+    ],
+    Map: [
+      fn("addAll", "addAll(other)", "Add all key/value pairs of other to this map.", "Map"),
+      fn("clear", "clear()", "Remove all entries from the map.", "Map", 0),
+      fn("containsKey", "containsKey(key)", "Return true if this map contains the given key.", "Map"),
+      fn("containsValue", "containsValue(value)", "Return true if this map contains the given value.", "Map"),
+      prop("entries", "entries", "Iterable of MapEntry<K, V> pairs.", "Map"),
+      fn("forEach", "forEach((k, v) => ...)", "Apply callback to each key-value pair.", "Map"),
+      prop("keys", "keys", "Iterable of all keys in this map.", "Map"),
+      prop("length", "length", "Number of key/value pairs in the map.", "Map"),
+      fn("putIfAbsent", "putIfAbsent(key, () => val)", "Look up key or compute and store its value.", "Map"),
+      fn("remove", "remove(key)", "Remove key and its value from the map.", "Map"),
+      fn("update", "update(key, (v) => ...)", "Update value for the provided key.", "Map"),
+      prop("values", "values", "Iterable of all values in this map.", "Map"),
+    ],
+    Set: [
+      fn("add", "add(value)", "Add value to the set.", "Set"),
+      fn("addAll", "addAll(elements)", "Add all elements to this set.", "Set"),
+      fn("clear", "clear()", "Remove all elements from the set.", "Set", 0),
+      fn("contains", "contains(value)", "Return true if value is in the set.", "Set"),
+      fn("difference", "difference(other)", "Return elements in this set not in other.", "Set"),
+      fn("intersection", "intersection(other)", "Return elements common to both sets.", "Set"),
+      prop("length", "length", "Number of elements in the set.", "Set"),
+      fn("remove", "remove(value)", "Remove value from the set.", "Set"),
+      fn("toList", "toList()", "Create a List from the set elements.", "Set", 0),
+      fn("union", "union(other)", "Return a new set with all elements from both sets.", "Set"),
+    ],
+    String: [
+      fn("contains", "contains(pattern)", "Return true if string contains pattern.", "String"),
+      fn("endsWith", "endsWith(other)", "Return true if string ends with other.", "String"),
+      fn("indexOf", "indexOf(pattern)", "Return index of first match, or -1.", "String"),
+      prop("isEmpty", "isEmpty", "True if this string is empty.", "String"),
+      prop("isNotEmpty", "isNotEmpty", "True if this string is not empty.", "String"),
+      prop("length", "length", "The number of UTF-16 code units.", "String"),
+      fn("padLeft", "padLeft(width, [padding = ' '])", "Pad string on the left to width.", "String"),
+      fn("replaceAll", "replaceAll(from, replace)", "Replace all substrings matching from.", "String"),
+      fn("split", "split(pattern)", "Split string into a List<String>.", "String"),
+      fn("startsWith", "startsWith(pattern)", "Return true if string starts with pattern.", "String"),
+      fn("substring", "substring(start, [end])", "Return substring from start to end.", "String"),
+      fn("toLowerCase", "toLowerCase()", "Convert all characters to lowercase.", "String", 0),
+      fn("toUpperCase", "toUpperCase()", "Convert all characters to uppercase.", "String", 0),
+      fn("trim", "trim()", "Strip leading and trailing whitespace.", "String", 0),
+    ],
+  },
+  csharp: {
+    List: [
+      fn("Add", "Add(item)", "Add an object to the end of the List<T>.", "List"),
+      fn("AddRange", "AddRange(collection)", "Add elements of a collection to the end.", "List"),
+      fn("All", "All(x => bool)", "Determine whether all elements satisfy a condition.", "LINQ"),
+      fn("Any", "Any(x => bool)", "Determine whether any element satisfies a condition.", "LINQ"),
+      fn("Clear", "Clear()", "Remove all elements from the List<T>.", "List", 0),
+      fn("Contains", "Contains(item)", "Determine whether an element is in the List<T>.", "List"),
+      prop("Count", "Count", "Number of elements contained in the List<T>.", "List"),
+      fn("Find", "Find(x => bool)", "Search for first element matching predicate.", "List"),
+      fn("FirstOrDefault", "FirstOrDefault()", "Return first element or default value if empty.", "LINQ", 0),
+      fn("IndexOf", "IndexOf(item)", "Return zero-based index of first occurrence.", "List"),
+      fn("Insert", "Insert(index, item)", "Insert an element at the specified index.", "List"),
+      fn("OrderBy", "OrderBy(x => key)", "Sort elements in ascending order by key.", "LINQ"),
+      fn("Remove", "Remove(item)", "Remove first occurrence of a specific object.", "List"),
+      fn("RemoveAt", "RemoveAt(index)", "Remove the element at the specified index.", "List"),
+      fn("Reverse", "Reverse()", "Reverse the order of elements in place.", "List", 0),
+      fn("Select", "Select(x => ...)", "Project each element into a new form.", "LINQ"),
+      fn("Sort", "Sort()", "Sort the elements in the List<T> in place.", "List", 0),
+      fn("Sum", "Sum()", "Compute the sum of numeric values.", "LINQ", 0),
+      fn("ToArray", "ToArray()", "Copy elements of the List<T> to a new array.", "List", 0),
+      fn("Where", "Where(x => bool)", "Filter a sequence based on a predicate.", "LINQ"),
+    ],
+    Dictionary: [
+      fn("Add", "Add(key, value)", "Add the specified key and value to the dictionary.", "Dictionary"),
+      fn("Clear", "Clear()", "Remove all keys and values.", "Dictionary", 0),
+      fn("ContainsKey", "ContainsKey(key)", "Determine whether the dictionary contains key.", "Dictionary"),
+      fn("ContainsValue", "ContainsValue(value)", "Determine whether the dictionary contains value.", "Dictionary"),
+      prop("Count", "Count", "Number of key/value pairs in the dictionary.", "Dictionary"),
+      prop("Keys", "Keys", "Collection containing the keys.", "Dictionary"),
+      fn("Remove", "Remove(key)", "Remove the value with the specified key.", "Dictionary"),
+      fn("TryGetValue", "TryGetValue(key, out value)", "Safely get value associated with key.", "Dictionary"),
+      prop("Values", "Values", "Collection containing the values.", "Dictionary"),
+    ],
+    HashSet: [
+      fn("Add", "Add(item)", "Add an element to the set.", "HashSet"),
+      fn("Clear", "Clear()", "Remove all elements from the HashSet<T>.", "HashSet", 0),
+      fn("Contains", "Contains(item)", "Determine whether the set contains item.", "HashSet"),
+      prop("Count", "Count", "Number of elements in the set.", "HashSet"),
+      fn("ExceptWith", "ExceptWith(other)", "Remove all elements in other from this set.", "HashSet"),
+      fn("IntersectWith", "IntersectWith(other)", "Keep only elements also in other.", "HashSet"),
+      fn("Remove", "Remove(item)", "Remove the specified element from the set.", "HashSet"),
+      fn("UnionWith", "UnionWith(other)", "Add all elements from other to this set.", "HashSet"),
+    ],
+    String: [
+      fn("Contains", "Contains(value)", "Return true if substring occurs within this string.", "String"),
+      fn("EndsWith", "EndsWith(value)", "Check if the end of this string matches value.", "String"),
+      fn("IndexOf", "IndexOf(value)", "Report zero-based index of first occurrence.", "String"),
+      prop("Length", "Length", "Number of characters in the current string.", "String"),
+      fn("Replace", "Replace(oldValue, newValue)", "Return a new string with occurrences replaced.", "String"),
+      fn("Split", "Split(separator)", "Split string into an array of substrings.", "String"),
+      fn("StartsWith", "StartsWith(value)", "Check if the start of this string matches value.", "String"),
+      fn("Substring", "Substring(startIndex, length)", "Extract a substring from this instance.", "String"),
+      fn("ToLower", "ToLower()", "Return a copy converted to lowercase.", "String", 0),
+      fn("ToUpper", "ToUpper()", "Return a copy converted to uppercase.", "String", 0),
+      fn("Trim", "Trim()", "Remove leading and trailing whitespace.", "String", 0),
+    ],
+    Array: [
+      fn("Any", "Any(x => bool)", "Determine whether any element satisfies a condition.", "LINQ"),
+      fn("Contains", "Contains(item)", "Determine whether the array contains item.", "LINQ"),
+      prop("Length", "Length", "Total number of elements in the array.", "Array"),
+      fn("OrderBy", "OrderBy(x => key)", "Return sequence sorted ascending by key.", "LINQ"),
+      fn("Select", "Select(x => ...)", "Project each element into a new form.", "LINQ"),
+      fn("Sum", "Sum()", "Compute the sum of numeric values.", "LINQ", 0),
+      fn("Where", "Where(x => bool)", "Filter elements based on a predicate.", "LINQ"),
+    ],
+    StringBuilder: [
+      fn("Append", "Append(value)", "Append the string representation of value.", "StringBuilder"),
+      fn("AppendLine", "AppendLine(value)", "Append value followed by a line terminator.", "StringBuilder"),
+      fn("Clear", "Clear()", "Remove all characters from the StringBuilder.", "StringBuilder", 0),
+      fn("Insert", "Insert(index, value)", "Insert string at the specified character position.", "StringBuilder"),
+      prop("Length", "Length", "Current number of characters in this instance.", "StringBuilder"),
+      fn("Replace", "Replace(oldValue, newValue)", "Replace all occurrences of oldValue.", "StringBuilder"),
+      fn("ToString", "ToString()", "Convert the value to a string.", "StringBuilder", 0),
+    ],
+  },
+};
+
+const STATIC_MEMBERS = {
+  python: {
+    math: [
+      fn("ceil", "ceil(x)", "Smallest integer greater than or equal to x.", "math"),
+      fn("comb", "comb(n, k)", "Number of ways to choose k items from n without order.", "math"),
+      prop("e", "e", "Euler's mathematical constant (~2.71828).", "math"),
+      fn("fabs", "fabs(x)", "Return the absolute value of float x.", "math"),
+      fn("factorial", "factorial(n)", "Return n factorial as an integer.", "math"),
+      fn("floor", "floor(x)", "Largest integer less than or equal to x.", "math"),
+      fn("gcd", "gcd(*integers)", "Greatest common divisor of the integer arguments.", "math"),
+      prop("inf", "inf", "Floating-point positive infinity.", "math"),
+      fn("isqrt", "isqrt(n)", "Exact integer floor square root of non-negative int n.", "math"),
+      fn("lcm", "lcm(*integers)", "Least common multiple of the integer arguments.", "math"),
+      fn("log", "log(x, base=e)", "Logarithm of x to the given base.", "math"),
+      fn("perm", "perm(n, k=None)", "Number of ways to choose k items from n with order.", "math"),
+      prop("pi", "pi", "Mathematical constant pi (~3.14159).", "math"),
+      fn("pow", "pow(x, y)", "Return x raised to the power y as float.", "math"),
+      fn("sqrt", "sqrt(x)", "Return the floating-point square root of x.", "math"),
+    ],
+    collections: [
+      fn("Counter", "Counter(iterable)", "Count hashable items into a frequency map.", "collections"),
+      fn("OrderedDict", "OrderedDict()", "Dictionary subclass remembering insertion order.", "collections"),
+      fn("defaultdict", "defaultdict(default_factory)", "Dictionary that auto-initializes missing keys.", "collections"),
+      fn("deque", "deque(iterable=())", "Double-ended queue with O(1) appends and pops.", "collections"),
+      fn("namedtuple", "namedtuple(typename, field_names)", "Factory for tuple subclasses with named fields.", "collections"),
+    ],
+  },
+  dart: {
+    stdin: [
+      fn("readLineSync", "readLineSync()", "Read one line synchronously from standard input.", "dart:io", 0),
+    ],
+    int: [
+      fn("parse", "parse(String source)", "Parse a string as an integer (throws on invalid).", "int"),
+      fn("tryParse", "tryParse(String source)", "Parse an integer or return null if invalid.", "int"),
+    ],
+    double: [
+      fn("parse", "parse(String source)", "Parse a string as a double.", "double"),
+      fn("tryParse", "tryParse(String source)", "Parse a double or return null if invalid.", "double"),
+    ],
+    List: [
+      fn("filled", "filled(length, fill)", "Create a fixed-length list with a fill value.", "List"),
+      fn("from", "from(elements)", "Create a list containing all elements.", "List"),
+      fn("generate", "generate(length, (i) => ...)", "Generate a list of given length by index.", "List"),
+    ],
+    DateTime: [
+      fn("now", "now()", "Construct a DateTime for the current local time.", "DateTime", 0),
+      fn("parse", "parse(formattedString)", "Construct a DateTime from an ISO-8601 string.", "DateTime"),
+    ],
+  },
+  flutter: {
+    EdgeInsets: [
+      fn("all", "all(double value)", "Equal insets on all four sides.", "geometry"),
+      fn("fromLTRB", "fromLTRB(l, t, r, b)", "Offsets from left, top, right, and bottom.", "geometry"),
+      fn("only", "only(left: ..., top: ...)", "Insets for specific sides only.", "geometry"),
+      fn("symmetric", "symmetric(horizontal: ..., vertical: ...)", "Symmetrical horizontal and vertical insets.", "geometry"),
+      prop("zero", "zero", "An EdgeInsets with zero offsets on all sides.", "geometry"),
+    ],
+    ListView: [
+      fn("builder", "builder(itemCount: ..., itemBuilder: ...)", "Lazily build a scrollable list of items.", "scroll"),
+      fn("separated", "separated(itemCount: ..., separatorBuilder: ..., itemBuilder: ...)", "Scrollable list with separators between items.", "scroll"),
+    ],
+    MainAxisAlignment: [
+      prop("center", "center", "Place children as close to the middle as possible.", "enum"),
+      prop("end", "end", "Place children as close to the end as possible.", "enum"),
+      prop("spaceAround", "spaceAround", "Place free space evenly between and around children.", "enum"),
+      prop("spaceBetween", "spaceBetween", "Place free space evenly between children.", "enum"),
+      prop("spaceEvenly", "spaceEvenly", "Place free space evenly before, between, and after.", "enum"),
+      prop("start", "start", "Place children as close to the start as possible.", "enum"),
+    ],
+    CrossAxisAlignment: [
+      prop("baseline", "baseline", "Align children along their baseline.", "enum"),
+      prop("center", "center", "Align children in the center along cross axis.", "enum"),
+      prop("end", "end", "Align children at the end of the cross axis.", "enum"),
+      prop("start", "start", "Align children at the start of the cross axis.", "enum"),
+      prop("stretch", "stretch", "Stretch children to fill the cross axis.", "enum"),
+    ],
+    Colors: [
+      prop("amber", "amber", "Material amber color.", "Colors"),
+      prop("black", "black", "Completely opaque black.", "Colors"),
+      prop("blue", "blue", "Material blue primary color.", "Colors"),
+      prop("green", "green", "Material green primary color.", "Colors"),
+      prop("grey", "grey", "Material grey primary color.", "Colors"),
+      prop("orange", "orange", "Material orange primary color.", "Colors"),
+      prop("red", "red", "Material red primary color.", "Colors"),
+      prop("teal", "teal", "Material teal primary color.", "Colors"),
+      prop("transparent", "transparent", "Completely invisible.", "Colors"),
+      prop("white", "white", "Completely opaque white.", "Colors"),
+    ],
+    Icons: [
+      prop("add", "add", "Plus / add icon.", "Icons"),
+      prop("arrow_back", "arrow_back", "Back arrow icon.", "Icons"),
+      prop("check", "check", "Checkmark icon.", "Icons"),
+      prop("close", "close", "Close X icon.", "Icons"),
+      prop("delete", "delete", "Trash / delete icon.", "Icons"),
+      prop("edit", "edit", "Pencil / edit icon.", "Icons"),
+      prop("home", "home", "Home icon.", "Icons"),
+      prop("menu", "menu", "Hamburger menu icon.", "Icons"),
+      prop("person", "person", "Person / profile icon.", "Icons"),
+      prop("search", "search", "Magnifying glass search icon.", "Icons"),
+      prop("settings", "settings", "Gear / settings icon.", "Icons"),
+      prop("star", "star", "Filled star icon.", "Icons"),
+    ],
+    FontWeight: [
+      prop("bold", "bold", "Bold weight (w700).", "FontWeight"),
+      prop("normal", "normal", "Regular weight (w400).", "FontWeight"),
+      prop("w500", "w500", "Medium weight.", "FontWeight"),
+      prop("w600", "w600", "Semi-bold weight.", "FontWeight"),
+      prop("w700", "w700", "Bold weight.", "FontWeight"),
+    ],
+  },
+  csharp: {
+    Console: [
+      fn("Read", "Read()", "Read the next character from standard input.", "Console", 0),
+      fn("ReadLine", "ReadLine()", "Read the next line of characters from stdin.", "Console", 0),
+      fn("Write", "Write(value)", "Write a value to stdout without a trailing newline.", "Console"),
+      fn("WriteLine", "WriteLine(value)", "Write a value followed by a newline to stdout.", "Console"),
+    ],
+    Math: [
+      fn("Abs", "Abs(value)", "Return the absolute value of a number.", "Math"),
+      fn("Ceiling", "Ceiling(d)", "Smallest integral value >= d.", "Math"),
+      fn("Floor", "Floor(d)", "Largest integral value <= d.", "Math"),
+      fn("Max", "Max(val1, val2)", "Return the larger of two numbers.", "Math"),
+      fn("Min", "Min(val1, val2)", "Return the smaller of two numbers.", "Math"),
+      fn("Pow", "Pow(x, y)", "Raise x to the power y.", "Math"),
+      fn("Round", "Round(d)", "Round a value to the nearest integer.", "Math"),
+      fn("Sqrt", "Sqrt(d)", "Return the square root of a number.", "Math"),
+    ],
+    Array: [
+      fn("IndexOf", "IndexOf(array, value)", "Search for value and return its first index.", "Array"),
+      fn("Reverse", "Reverse(array)", "Reverse the order of elements in an array.", "Array"),
+      fn("Sort", "Sort(array)", "Sort the elements of a one-dimensional array in place.", "Array"),
+    ],
+    Enumerable: [
+      fn("Range", "Range(start, count)", "Generate a sequence of integral numbers.", "LINQ"),
+      fn("Repeat", "Repeat(element, count)", "Generate a sequence containing one repeated value.", "LINQ"),
+    ],
+    string: [
+      fn("IsNullOrEmpty", "IsNullOrEmpty(value)", "Check whether a string is null or empty.", "string"),
+      fn("IsNullOrWhiteSpace", "IsNullOrWhiteSpace(value)", "Check if a string is null, empty, or whitespace.", "string"),
+      fn("Join", "Join(separator, values)", "Join elements of a sequence with a separator.", "string"),
+    ],
+    int: [
+      fn("Parse", "Parse(s)", "Convert a string to a 32-bit integer.", "int"),
+      fn("TryParse", "TryParse(s, out int result)", "Safely parse an int without throwing.", "int"),
+    ],
+    double: [
+      fn("Parse", "Parse(s)", "Convert a string to a double-precision float.", "double"),
+      fn("TryParse", "TryParse(s, out double result)", "Safely parse a double without throwing.", "double"),
+    ],
+    Convert: [
+      fn("ToDouble", "ToDouble(value)", "Convert value to double.", "Convert"),
+      fn("ToInt32", "ToInt32(value)", "Convert a base type or string to a 32-bit integer.", "Convert"),
+      fn("ToString", "ToString(value)", "Convert value to its string representation.", "Convert"),
+    ],
+  },
+};
+STATIC_MEMBERS.flutter = Object.assign({}, STATIC_MEMBERS.dart, STATIC_MEMBERS.flutter);
+TYPE_METHODS.flutter = TYPE_METHODS.dart;
+BUILTIN_HINTS.flutter = BUILTIN_HINTS.flutter.concat(
+  BUILTIN_HINTS.dart.filter((d) => !BUILTIN_HINTS.flutter.some((f) => f.name === d.name))
+);
 
 let practiceHintsEnabled = (() => {
   try { return localStorage.getItem(PRACTICE_HINTS_KEY) !== "0"; } catch (_) { return true; }
@@ -1927,28 +2295,157 @@ function syncHintsToggle() {
   if (!practiceHintsEnabled) hideSuggest();
 }
 
-function getPrefixToken(text, caret) {
-  const before = text.slice(0, caret);
-  const match = before.match(/[A-Za-z_][A-Za-z0-9_.]*$/);
-  return match ? match[0] : "";
+function inferExprType(expr, lang, vars) {
+  const e = expr.trim();
+  if (!e) return null;
+  if (lang === "python") {
+    if (/^\[/.test(e) || /^(?:list|sorted)\s*\(/.test(e) || /\.(?:split|splitlines)\s*\([^)]*\)$/.test(e)) return "list";
+    if (/^(?:dict|Counter|collections\.Counter|defaultdict|collections\.defaultdict)\s*\(/.test(e)) return "dict";
+    if (/^set\s*\(/.test(e)) return "set";
+    if (/^(?:deque|collections\.deque)\s*\(/.test(e)) return "deque";
+    if (/^tuple\s*\(/.test(e)) return "tuple";
+    if (/^\{[\s\S]*\}$/.test(e)) return e === "{}" || e.includes(":") ? "dict" : "set";
+    if (/^(?:[fFrRbBuU]{0,2}["'])|^(?:str|input)\s*\(/.test(e) || /\.(?:strip|lstrip|rstrip|lower|upper|title|replace|join)\s*\([^)]*\)$/.test(e)) return "str";
+    if (/^\([^)]*,[^)]*\)$/.test(e) || e === "()") return "tuple";
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(e) && vars && vars[e]) return vars[e];
+    return null;
+  }
+  if (lang === "dart" || lang === "flutter") {
+    if (/^\[/.test(e) || /^List\b/.test(e) || /\.toList\s*\(\)$/.test(e) || /\.split\s*\(/.test(e)) return "List";
+    if (/^Set\b|^<[A-Za-z0-9_,\s]+>\{/.test(e) || /\.toSet\s*\(\)$/.test(e)) return "Set";
+    if (/^\{/.test(e) || /^Map\b/.test(e)) return e.includes(":") || e === "{}" ? "Map" : "Set";
+    if (/^["']/.test(e) || /^String\b/.test(e) || /\.trim\s*\(\)$/.test(e) || /stdin\.readLineSync\s*\(\)$/.test(e)) return "String";
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(e) && vars && vars[e]) return vars[e];
+    return null;
+  }
+  if (lang === "csharp") {
+    if (/^new\s+List\b/.test(e) || /\.ToList\s*\(\)$/.test(e)) return "List";
+    if (/^new\s+Dictionary\b/.test(e)) return "Dictionary";
+    if (/^new\s+HashSet\b/.test(e)) return "HashSet";
+    if (/^new\s+StringBuilder\b/.test(e)) return "StringBuilder";
+    if (/^new\s+[A-Za-z0-9_]+\s*\[/.test(e) || /\.Split\s*\(/.test(e) || /\.ToArray\s*\(\)$/.test(e)) return "Array";
+    if (/^["$@]*["]/.test(e) || /Console\.ReadLine\s*\(\)$/.test(e) || /\.(?:Trim|ToLower|ToUpper|Substring|Replace)\s*\([^)]*\)$/.test(e)) return "String";
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(e) && vars && vars[e]) return vars[e];
+    return null;
+  }
+  return null;
 }
 
-function findBuiltinMatches(lang, prefix, allowEmpty = false) {
-  const pool = BUILTIN_HINTS[lang] || [];
-  if (!prefix) return allowEmpty ? pool.slice(0, 8) : [];
-  const q = prefix.toLowerCase();
-  const scored = [];
-  for (const item of pool) {
-    const low = item.name.toLowerCase();
-    if (low === q) continue;
-    let rank = -1;
-    if (low.startsWith(q)) rank = 0;
-    else if (low.split(".").some((part) => part.startsWith(q))) rank = 1;
-    else if (low.includes(q)) rank = 2;
-    if (rank >= 0) scored.push({ item, rank });
+function inferCodeSymbols(code, lang) {
+  const vars = {};
+  const defs = new Map();
+  const lines = code.split(/\r?\n/);
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+
+    if (lang === "python") {
+      const defM = line.match(/^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+      if (defM) defs.set(defM[1], fn(defM[1], `${defM[1]}()`, "Function defined in your code.", "def"));
+      const annM = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(list|dict|set|str|tuple)\b/i);
+      if (annM) {
+        const t = annM[2].toLowerCase();
+        vars[annM[1]] = t;
+        defs.set(annM[1], prop(annM[1], `${annM[1]}: ${t}`, `Local ${t} variable.`, t));
+      }
+      const assignM = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$/);
+      if (assignM) {
+        const [, name, rhs] = assignM;
+        const inferred = inferExprType(rhs, lang, vars);
+        if (inferred) vars[name] = inferred;
+        defs.set(name, prop(name, inferred ? `${name}: ${inferred}` : name, inferred ? `Local ${inferred} variable.` : "Variable defined in your code.", inferred || "var"));
+      }
+    } else if (lang === "dart" || lang === "flutter") {
+      const typedM = line.match(/^(?:final\s+|const\s+)?(List|Map|Set|String)\b(?:<[^>]+>)?\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|;)/);
+      if (typedM) {
+        vars[typedM[2]] = typedM[1];
+        defs.set(typedM[2], prop(typedM[2], `${typedM[1]} ${typedM[2]}`, `Local ${typedM[1]} variable.`, typedM[1]));
+      }
+      const varM = line.match(/^(?:var|final|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.+?);?$/);
+      if (varM) {
+        const inferred = inferExprType(varM[2], lang, vars);
+        if (inferred) vars[varM[1]] = inferred;
+        defs.set(varM[1], prop(varM[1], inferred ? `${inferred} ${varM[1]}` : varM[1], inferred ? `Local ${inferred} variable.` : "Variable defined in your code.", inferred || "var"));
+      }
+    } else if (lang === "csharp") {
+      const typedM = line.match(/^(?:(List|Dictionary|HashSet|StringBuilder)\b(?:<[^>]+>)?|(string)\b|([A-Za-z_][A-Za-z0-9_]*\s*\[\s*\]))\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|;)/);
+      if (typedM) {
+        const t = typedM[1] ? typedM[1] : typedM[2] ? "String" : "Array";
+        const name = typedM[4];
+        vars[name] = t;
+        defs.set(name, prop(name, `${t} ${name}`, `Local ${t} variable.`, t));
+      }
+      const varM = line.match(/^var\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.+?);?$/);
+      if (varM) {
+        const inferred = inferExprType(varM[2], lang, vars);
+        if (inferred) vars[varM[1]] = inferred;
+        defs.set(varM[1], prop(varM[1], inferred ? `${inferred} ${varM[1]}` : varM[1], inferred ? `Local ${inferred} variable.` : "Variable defined in your code.", inferred || "var"));
+      }
+    }
   }
-  scored.sort((a, b) => a.rank - b.rank || a.item.name.localeCompare(b.item.name));
-  return scored.slice(0, 8).map((entry) => entry.item);
+  return { vars, defs: Array.from(defs.values()) };
+}
+
+function allTypeMethods(lang) {
+  const byType = TYPE_METHODS[lang] || {};
+  const merged = [];
+  for (const list of Object.values(byType)) merged.push(...list);
+  return merged;
+}
+
+function resolveCompletionContext(text, caret, lang) {
+  const before = text.slice(0, caret);
+  const { vars, defs } = inferCodeSymbols(before, lang);
+
+  // Dot completion: receiver.memberPrefix (ignore numeric literals like 3.14)
+  const dotM = before.match(/\.([A-Za-z_][A-Za-z0-9_]*|)$/);
+  if (dotM) {
+    const memberPrefix = dotM[1];
+    const beforeDot = before.slice(0, before.length - dotM[0].length);
+    if (!/\d$/.test(beforeDot)) {
+      const statics = STATIC_MEMBERS[lang] || {};
+      const byType = TYPE_METHODS[lang] || {};
+      let pool = null;
+
+      // Identifier receiver: math., l., Console.
+      const idM = beforeDot.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+      if (idM) {
+        const recv = idM[1];
+        if (statics[recv]) pool = statics[recv];
+        else if (vars[recv] && byType[vars[recv]]) pool = byType[vars[recv]];
+        else pool = allTypeMethods(lang);
+      } else {
+        // Literal or call receiver: [1,2]., "abc"., {1:2}., s.split().
+        const exprM = beforeDot.match(/(\[[^\]]*\]|\{[^}]*\}|["'][^"']*["']|[A-Za-z_][A-Za-z0-9_.]*\([^()]*\))$/);
+        const inferred = exprM ? inferExprType(exprM[1], lang, vars) : null;
+        if (inferred && byType[inferred]) pool = byType[inferred];
+      }
+
+      if (pool) {
+        return { mode: "dot", prefix: memberPrefix, pool, allowEmpty: true };
+      }
+    }
+  }
+
+  // Top-level completion: built-ins + user variables/functions
+  const tokM = before.match(/(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)$/);
+  const prefix = tokM ? tokM[1] : "";
+  const globals = BUILTIN_HINTS[lang] || [];
+  const seen = new Set(globals.map((g) => g.name));
+  const pool = globals.concat(defs.filter((d) => !seen.has(d.name)));
+  return { mode: "global", prefix, pool, allowEmpty: false };
+}
+
+function filterStartsWith(pool, prefix, allowEmpty) {
+  if (!prefix) return allowEmpty ? pool.slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const q = prefix.toLowerCase();
+  return pool
+    .filter((item) => {
+      const low = item.name.toLowerCase();
+      return low !== q && low.startsWith(q);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function ensureSuggestMirror() {
@@ -2089,14 +2586,14 @@ function updateSuggest(allowEmpty = false) {
     hideSuggest();
     return;
   }
-  const prefix = getPrefixToken(practiceCode.value, practiceCode.selectionStart);
-  const items = findBuiltinMatches(practiceLang, prefix, allowEmpty);
+  const ctx = resolveCompletionContext(practiceCode.value, practiceCode.selectionStart, practiceLang);
+  const items = filterStartsWith(ctx.pool, ctx.prefix, allowEmpty || ctx.allowEmpty);
   if (!items.length) {
     hideSuggest();
     return;
   }
   suggestIndex = 0;
-  renderSuggest(items, prefix.length);
+  renderSuggest(items, ctx.prefix.length);
 }
 
 practiceCode.addEventListener("input", () => {
