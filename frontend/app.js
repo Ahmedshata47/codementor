@@ -239,12 +239,17 @@ function showEmptyState() {
   chat.innerHTML = "";
   const wrap = document.createElement("div");
   wrap.className = "empty";
-  const rule = document.createElement("div");
-  rule.className = "empty-rule";
-  rule.innerHTML =
-    "🧭 I help you <strong>think</strong> through problems, name the right " +
-    "<strong>built-in functions</strong>, and coach your logic — but I will " +
-    "<strong>never write code for you</strong>. That's the deal.";
+  const hero = document.createElement("div");
+  hero.className = "empty-hero";
+  hero.innerHTML =
+    '<p class="hero-kicker">IEEE Computer Society &bull; MNU Student Chapter</p>' +
+    '<h2 class="hero-title">Code like a <span class="hero-accent">thinker</span>.</h2>' +
+    '<p class="hero-sub">I help you break problems down, name the right built-in tools, and coach your logic &mdash; but I will never write the code for you. That is the deal.</p>' +
+    '<div class="hero-pills">' +
+      '<span class="pill">Coaching only</span>' +
+      '<span class="pill">Built-ins &amp; logic</span>' +
+      '<span class="pill pill-accent">No code answers</span>' +
+    '</div>';
   const cards = document.createElement("div");
   cards.className = "starters";
   STARTERS.forEach((s) => {
@@ -257,8 +262,8 @@ function showEmptyState() {
   });
   const credit = document.createElement("p");
   credit.className = "empty-credit";
-  credit.innerHTML = "Built by <strong>Ahmed Shata</strong> · Head of AI at IEEE CS";
-  wrap.append(rule, cards, credit);
+  credit.innerHTML = 'Built by <strong>Ahmed Shata</strong> &bull; Head of AI at IEEE CS MNU';
+  wrap.append(hero, cards, credit);
   chat.appendChild(wrap);
 }
 
