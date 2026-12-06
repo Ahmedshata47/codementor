@@ -66,13 +66,10 @@ class Program
 };
 
 const PRACTICE_INTROS = {
-  python:
-    "Runs in your browser with Pyodide. First run downloads about 10 MB. input() and sys.argv prompt for values (Cancel sends EOF); imports download automatically.",
-  dart: "Runs in your browser with the Dart toolchain, no server. First run downloads about 7 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
-  flutter:
-    "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
-  csharp:
-    "Runs on a Piston runner (default: emkc.org, with Wandbox fallback). Public Piston may require whitelisting; host your own instance and set window.CODEMENTOR_PISTON_URL if needed. Console input uses prompts when needed.",
+  python: "Write, run, and test your Python code in a focused practice space.",
+  dart: "Write and run Dart code with a clean, guided coding workspace.",
+  flutter: "Build and preview Flutter UI right inside CodeMentor.",
+  csharp: "Practice C# with a simple, ready-to-run coding workspace.",
 };
 
 const DART_SDK_PACKAGES = new Set([
@@ -86,10 +83,10 @@ const DART_SDK_PACKAGES = new Set([
 ]);
 
 const PRACTICE_NOTES = {
-  python: "Python 3.14 · runs locally · prompts for input/args · network for imports",
-  dart: "Dart · compiled in-browser · no server",
-  flutter: "Flutter web · compiled in-browser · no server",
-  csharp: "C# - runs on a remote runner - prompts for Console input when needed",
+  python: "Python practice environment",
+  dart: "Dart practice environment",
+  flutter: "Flutter practice environment",
+  csharp: "C# practice environment",
 };
 
 const DART_WASM_VERSION = "0.7.0";
