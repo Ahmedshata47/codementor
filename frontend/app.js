@@ -1575,9 +1575,11 @@ async function streamAssistant(convo) {
   };
 
   try {
+    const chatHeaders = { "Content-Type": "application/json" };
+    if (appSession) chatHeaders.Authorization = "Bearer " + appSession;
     const res = await fetch(BACKEND_URL + "/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: chatHeaders,
       body: JSON.stringify({ messages: convo.messages }),
       signal: localController.signal,
     });
