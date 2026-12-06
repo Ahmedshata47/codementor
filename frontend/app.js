@@ -18,6 +18,7 @@ const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
 const PRACTICE_HINTS_KEY = "codementor_practice_hints";
 const PYTHON_MODE_KEY = "codementor_python_mode";
+const NB_DRAFT_KEY = "codementor_nb_draft_v1";
 const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
 
 const STARTERS = [
@@ -137,24 +138,52 @@ let nbCellSeq = 1;
 let nbExecCount = 0;
 let nbRunningCellId = null;
 let nbRunQueue = [];
-let nbCells = [
-  {
-    id: "nb-1",
-    code: "nums = [1, 2, 3, 4]\nsquares = [n ** 2 for n in nums]\nsquares",
-    exec: null,
-    text: "",
-    isError: false,
-    images: [],
-  },
-  {
-    id: "nb-2",
-    code: "print(\"Total:\", sum(squares))",
-    exec: null,
-    text: "",
-    isError: false,
-    images: [],
-  },
-];
+let nbCells = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NB_DRAFT_KEY) || "null");
+    if (Array.isArray(saved) && saved.length) {
+      return saved.map((c, idx) => ({
+        id: String(c.id || "nb-saved-" + idx),
+        code: String(c.code || ""),
+        exec: typeof c.exec === "number" ? c.exec : null,
+        text: String(c.text || ""),
+        isError: Boolean(c.isError),
+        images: Array.isArray(c.images) ? c.images : [],
+      }));
+    }
+  } catch (_) {}
+  return [
+    {
+      id: "nb-1",
+      code: "nums = [1, 2, 3, 4]\nsquares = [n ** 2 for n in nums]\nsquares",
+      exec: null,
+      text: "",
+      isError: false,
+      images: [],
+    },
+    {
+      id: "nb-2",
+      code: "print(\"Total:\", sum(squares))",
+      exec: null,
+      text: "",
+      isError: false,
+      images: [],
+    },
+  ];
+})();
+
+function saveNbDraft() {
+  const minimal = nbCells.map((c) => ({
+    id: c.id,
+    code: c.code,
+    exec: c.exec,
+    text: c.text,
+    isError: c.isError,
+  }));
+  try {
+    localStorage.setItem(NB_DRAFT_KEY, JSON.stringify(minimal));
+  } catch (_) {}
+}
 const practiceStdinSAB =
   typeof SharedArrayBuffer !== "undefined" &&
   typeof crossOriginIsolated !== "undefined" &&
@@ -198,6 +227,7 @@ const nbRunAllBtn = document.getElementById("nbRunAll");
 const nbRestartBtn = document.getElementById("nbRestart");
 const nbClearOutputsBtn = document.getElementById("nbClearOutputs");
 const notebookState = document.getElementById("notebookState");
+const notebookNotice = document.getElementById("notebookNotice");
 const notebookCellsEl = document.getElementById("notebookCells");
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
@@ -1347,20 +1377,119 @@ async function refreshGhUser() {
   updateGhUi();
 }
 
-function currentPracticeCode() {
-  if (practiceLang === "python" && pythonMode === "notebook") {
-    return nbCells.map((c) => "# %%\n" + c.code).join("\n\n");
+function setNotebookNotice(message, tone, linkUrl = "") {
+  if (!notebookNotice) return;
+  if (!message && !linkUrl) {
+    notebookNotice.textContent = "";
+    notebookNotice.classList.add("hidden");
+    notebookNotice.classList.remove("is-error");
+    return;
+  }
+  notebookNotice.textContent = "";
+  notebookNotice.classList.remove("hidden");
+  notebookNotice.classList.toggle("is-error", tone === "error");
+  if (message) notebookNotice.append(document.createTextNode(message));
+  if (linkUrl) {
+    const a = document.createElement("a");
+    a.href = linkUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = linkUrl;
+    notebookNotice.append(a);
+  }
+}
+
+function isNotebookActive() {
+  return practiceLang === "python" && pythonMode === "notebook";
+}
+
+function splitIpynbLines(str) {
+  const s = String(str ?? "").replace(/\r\n/g, "\n");
+  if (!s) return [];
+  const parts = s.split("\n");
+  return parts.map((line, i) => (i < parts.length - 1 ? line + "\n" : line));
+}
+
+function buildNotebookIpynb(cells) {
+  const nb = {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: {
+        display_name: "Python 3",
+        language: "python",
+        name: "python3",
+      },
+      language_info: {
+        name: "python",
+        version: "3.14",
+      },
+    },
+    cells: cells.map((cell) => {
+      const outputs = [];
+      if (cell.text) {
+        outputs.push({
+          output_type: "stream",
+          name: cell.isError ? "stderr" : "stdout",
+          text: splitIpynbLines(cell.text),
+        });
+      }
+      (cell.images || []).forEach((dataUrl) => {
+        const b64 = String(dataUrl).replace(/^data:image\/png;base64,/, "");
+        if (b64) {
+          outputs.push({
+            output_type: "display_data",
+            data: { "image/png": b64 },
+            metadata: {},
+          });
+        }
+      });
+      return {
+        cell_type: "code",
+        execution_count: typeof cell.exec === "number" ? cell.exec : null,
+        metadata: {},
+        outputs,
+        source: splitIpynbLines(cell.code),
+      };
+    }),
+  };
+  return JSON.stringify(nb, null, 2);
+}
+
+function currentPracticeCode(fileName = "") {
+  if (isNotebookActive()) {
+    if (!nbCells.some((c) => c.code.trim())) return "";
+    if (fileName && fileName.toLowerCase().endsWith(".py")) {
+      return nbCells.map((c) => "# %%\n" + c.code).join("\n\n");
+    }
+    return buildNotebookIpynb(nbCells);
   }
   return practiceCode.value;
 }
 
 function ghSavePendingPractice() {
+  const payload = {
+    lang: practiceLang,
+    mode: pythonMode,
+    code: practiceCode.value,
+    cells: nbCells.map((c) => ({
+      id: c.id,
+      code: c.code,
+      exec: c.exec,
+      text: c.text,
+      isError: c.isError,
+      images: c.images || [],
+    })),
+  };
   try {
-    localStorage.setItem(
-      GH_PENDING_KEY,
-      JSON.stringify({ lang: practiceLang, code: currentPracticeCode() })
-    );
-  } catch (_) {}
+    localStorage.setItem(GH_PENDING_KEY, JSON.stringify(payload));
+  } catch (_) {
+    try {
+      payload.cells = payload.cells.map((c) => ({ ...c, images: [] }));
+      localStorage.setItem(GH_PENDING_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+  saveNbDraft();
 }
 
 function ghRestorePendingPractice() {
@@ -1373,12 +1502,31 @@ function ghRestorePendingPractice() {
   } catch (_) {}
   if (!pending || !PRACTICE_STARTERS[pending.lang]) return false;
   practiceLang = pending.lang;
+  if (pending.mode === "notebook" || pending.mode === "editor") {
+    pythonMode = pending.mode;
+    try { localStorage.setItem(PYTHON_MODE_KEY, pythonMode); } catch (_) {}
+  }
+  if (Array.isArray(pending.cells) && pending.cells.length) {
+    nbCells = pending.cells.map((c, idx) => ({
+      id: String(c.id || "nb-restored-" + idx),
+      code: String(c.code || ""),
+      exec: typeof c.exec === "number" ? c.exec : null,
+      text: String(c.text || ""),
+      isError: Boolean(c.isError),
+      images: Array.isArray(c.images) ? c.images : [],
+    }));
+    saveNbDraft();
+  }
   practiceDrafts[pending.lang] = pending.code || PRACTICE_STARTERS[pending.lang];
   applyPracticeLangChrome(practiceLang);
   practiceCode.value = practiceDrafts[pending.lang];
 
-  showPracticeOutput(practiceLang !== "flutter");
-  clearPracticeOutput(practicePromptFor(practiceLang));
+  if (isNotebookActive()) {
+    renderNotebookCells();
+  } else {
+    showPracticeOutput(practiceLang !== "flutter");
+    clearPracticeOutput(practicePromptFor(practiceLang));
+  }
   setPracticeState("Ready");
   setPracticeBusy(false);
   return true;
@@ -1395,28 +1543,49 @@ function connectGh() {
 
 function practiceGhPath(lang, fileName) {
   const folder = lang === "flutter" ? "practice/lib" : "practice";
-  return folder + "/" + (fileName || (lang === "python" ? "main.py" : "main.dart"));
+  const fallback = isNotebookActive() ? "notebook.ipynb" : (lang === "python" ? "main.py" : "main.dart");
+  return folder + "/" + (fileName || fallback);
+}
+
+function ghFileStorageKey(lang) {
+  return GH_FILE_KEY + (lang === "python" && isNotebookActive() ? "python_nb" : lang);
 }
 
 function ghDefaultFileName(lang) {
   let last = "";
   try {
-    last = localStorage.getItem(GH_FILE_KEY + lang) || "";
+    last = localStorage.getItem(ghFileStorageKey(lang)) || "";
   } catch (_) {}
   if (last) return last;
-  return lang === "python" ? "main.py" : "main.dart";
+  if (lang === "python") return isNotebookActive() ? "notebook.ipynb" : "main.py";
+  return "main.dart";
 }
 
 function ghCleanFileName(raw, lang) {
-  const ext = lang === "python" ? ".py" : ".dart";
+  const isNb = lang === "python" && isNotebookActive();
+  const ext = isNb ? ".ipynb" : (lang === "python" ? ".py" : ".dart");
   let name = String(raw || "")
     .trim()
     .replace(/\\/g, "/")
     .replace(/^\/+|\/+$/g, "")
     .replace(/[^A-Za-z0-9._/-]/g, "-");
   if (!name) return ghDefaultFileName(lang);
-  if (!name.toLowerCase().endsWith(ext)) name += ext;
+  const low = name.toLowerCase();
+  if (isNb) {
+    if (!low.endsWith(".ipynb") && !low.endsWith(".py")) name += ".ipynb";
+  } else if (!low.endsWith(ext)) {
+    name += ext;
+  }
   return name;
+}
+
+function showPracticeNotice(message, tone, linkUrl = "") {
+  if (isNotebookActive()) {
+    setNotebookNotice(message, tone, linkUrl);
+    return;
+  }
+  showPracticeOutput(true);
+  writePracticeOutput(message + (linkUrl || "") + "\n", tone === "error" ? "error" : "out");
 }
 
 async function pushGh() {
@@ -1425,8 +1594,7 @@ async function pushGh() {
     return;
   }
   if (practiceBusy) return;
-  const code = currentPracticeCode();
-  if (!code.trim()) {
+  if (!currentPracticeCode().trim()) {
     setPracticeState("Empty", "error");
     return;
   }
@@ -1447,8 +1615,9 @@ async function pushGh() {
   if (rawName === null) return;
   const fileName = ghCleanFileName(rawName, lang);
   try {
-    localStorage.setItem(GH_FILE_KEY + lang, fileName);
+    localStorage.setItem(ghFileStorageKey(lang), fileName);
   } catch (_) {}
+  const content = currentPracticeCode(fileName);
 
   let isPrivate = true;
   let repoExists = false;
@@ -1459,8 +1628,7 @@ async function pushGh() {
     const checkData = await checkRes.json().catch(() => ({}));
     if (checkRes.status === 401) {
       ghClearSession();
-      showPracticeOutput(true);
-      writePracticeOutput("GitHub session expired. Connect again.\n", "error");
+      showPracticeNotice("GitHub session expired. Connect again.", "error");
       setPracticeState("Error", "error");
       return;
     }
@@ -1483,7 +1651,7 @@ async function pushGh() {
   }
 
   const message =
-    "Practice " + practiceLangLabel(lang) + " - " + fileName + " - " + new Date().toISOString().slice(0, 10);
+    "Practice " + practiceLangLabel(lang) + (isNotebookActive() ? " Notebook" : "") + " - " + fileName + " - " + new Date().toISOString().slice(0, 10);
   setPracticeState("Pushing...", "busy");
 
   try {
@@ -1494,25 +1662,22 @@ async function pushGh() {
         repo,
         private: isPrivate,
         path: practiceGhPath(lang, fileName),
-        content: code,
+        content,
         message,
       }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       ghClearSession();
-      showPracticeOutput(true);
-      writePracticeOutput("GitHub session expired. Connect again.\n", "error");
+      showPracticeNotice("GitHub session expired. Connect again.", "error");
       setPracticeState("Error", "error");
       return;
     }
     if (!res.ok) throw new Error(data.detail || "Push failed.");
-    showPracticeOutput(true);
-    writePracticeOutput("Pushed to " + data.html_url + "\n", "out");
+    showPracticeNotice("Pushed to ", "ok", data.html_url || "");
     setPracticeState("Pushed", "ok");
   } catch (err) {
-    showPracticeOutput(true);
-    writePracticeOutput(String(err && err.message ? err.message : err) + "\n", "error");
+    showPracticeNotice(String(err && err.message ? err.message : err), "error");
     setPracticeState("Error", "error");
   }
 }
@@ -1537,12 +1702,20 @@ function handleGhReturn() {
 
   if (!practiceDialog.open) practiceDialog.showModal();
   if (error) {
-    showPracticeOutput(true);
-    clearPracticeOutput("");
-    writePracticeOutput(error + "\n", "error");
+    if (isNotebookActive()) {
+      setNotebookNotice(error, "error");
+    } else {
+      showPracticeOutput(true);
+      clearPracticeOutput("");
+      writePracticeOutput(error + "\n", "error");
+    }
     setPracticeState("GitHub error", "error");
   } else {
-    clearPracticeOutput("Connected to GitHub. Use Push to save this file to a new repository.\n");
+    if (isNotebookActive()) {
+      setNotebookNotice("Connected to GitHub. Click Push to GitHub to save this notebook (.ipynb) to a repository.", "ok");
+    } else {
+      clearPracticeOutput("Connected to GitHub. Use Push to save this file to a new repository.\n");
+    }
     setPracticeState("Connected");
   }
   refreshGhUser();
@@ -1854,6 +2027,7 @@ function addNotebookCell(afterId = null, initialCode = "", focusNew = true) {
   const idx = afterId ? nbCells.findIndex((c) => c.id === afterId) : -1;
   if (idx >= 0) nbCells.splice(idx + 1, 0, cell);
   else nbCells.push(cell);
+  saveNbDraft();
   renderNotebookCells(focusNew ? cell.id : null);
   return cell;
 }
@@ -1864,12 +2038,14 @@ function moveNotebookCell(cellId, delta) {
   if (idx < 0 || next < 0 || next >= nbCells.length) return;
   const [item] = nbCells.splice(idx, 1);
   nbCells.splice(next, 0, item);
+  saveNbDraft();
   renderNotebookCells(cellId);
 }
 
 function deleteNotebookCell(cellId) {
   if (nbCells.length <= 1 || nbRunningCellId === cellId) return;
   nbCells = nbCells.filter((c) => c.id !== cellId);
+  saveNbDraft();
   renderNotebookCells();
 }
 
@@ -1881,7 +2057,9 @@ function clearNotebookOutputs() {
     c.images = [];
   });
   nbExecCount = 0;
+  saveNbDraft();
   renderNotebookCells();
+  setNotebookNotice("");
   setPracticeState("Ready");
 }
 
@@ -1907,7 +2085,9 @@ function restartNotebookKernel(resetCells = false) {
   if (practiceWorker) {
     practiceWorker.postMessage({ type: "reset" });
   }
+  saveNbDraft();
   renderNotebookCells();
+  setNotebookNotice("");
   setPracticeState(resetCells ? "Ready" : "Kernel restarted", resetCells ? undefined : "ok");
 }
 
@@ -2008,6 +2188,7 @@ function renderNotebookCells(focusCellId = null) {
 
     ta.addEventListener("input", () => {
       cell.code = ta.value;
+      saveNbDraft();
       autoResizeCell(ta);
       updateSuggest(false, ta);
     });
@@ -3082,7 +3263,10 @@ function acceptSuggest(idx = suggestIndex) {
   } else {
     const card = target.closest(".nb-cell");
     const cell = card && nbCells.find((c) => c.id === card.dataset.cellId);
-    if (cell) cell.code = target.value;
+    if (cell) {
+      cell.code = target.value;
+      saveNbDraft();
+    }
     autoResizeCell(target);
   }
   hideSuggest();

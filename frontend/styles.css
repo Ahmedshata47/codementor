@@ -1078,6 +1078,22 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .notebook-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .nb-btn { font-size: 0.75rem; padding: 7px 12px; }
+.notebook-notice {
+  padding: 9px 13px; border-radius: 10px;
+  border: 1px solid rgba(26, 143, 212, 0.35);
+  background: rgba(0, 98, 155, 0.14);
+  color: #dceaff; font-size: 0.78rem; line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.notebook-notice.hidden { display: none; }
+.notebook-notice.is-error {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+}
+.notebook-notice a {
+  color: #ffd58a; font-weight: 700; text-decoration: underline;
+}
 .notebook-cells {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin;
   display: flex; flex-direction: column; gap: 12px; padding-right: 4px;
