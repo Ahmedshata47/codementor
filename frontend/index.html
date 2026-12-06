@@ -130,6 +130,10 @@
           <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false"><span class="lang-dot"></span>C#</button>
         </div>
         <div class="practice-gh">
+          <button id="practiceHintsToggle" class="ghost practice-hints-btn is-on" type="button" aria-pressed="true" title="Toggle VS-style built-in function suggestions while typing">
+            <span class="hints-dot" aria-hidden="true"></span>
+            Built-in hints: On
+          </button>
           <button id="practiceGitHub" class="ghost practice-gh-btn" type="button">
             <svg class="gh-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38l-.01-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.62 7.62 0 0 1 4.01 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
             Connect GitHub
@@ -145,9 +149,10 @@
             <span class="practice-label">Your code</span>
             <span class="pane-meta">editor</span>
           </div>
-          <div class="pane-surface">
+          <div class="pane-surface pane-surface-code">
             <textarea id="practiceCode" class="practice-code" spellcheck="false"
               autocapitalize="off" autocomplete="off" wrap="off" aria-label="Your code"></textarea>
+            <div id="practiceSuggest" class="practice-suggest hidden" role="listbox" aria-label="Built-in function suggestions"></div>
           </div>
         </div>
 

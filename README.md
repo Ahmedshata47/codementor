@@ -1,16 +1,22 @@
-# CodeMentor 🧭
+# CodeMentor
 
-A chat app that coaches you through programming problems, names the built-in
-functions that fit, and teaches you how to think — **but never writes code**.
-Powered by NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`), deployed with
-**FastAPI on Render** (backend) and a static frontend on **Vercel**.
+Official programming coaching platform for the **IEEE Computer Society MNU Student Chapter**.
 
-```
-You:  My nested loop is O(n²) — how do I make it faster?
-AI:   …talks through the reasoning, points you at dict/set lookups,
-      suggests enumerate(), asks what your inner loop is really checking…
-      …and refuses to write the code for you. That's the deal.
-```
+CodeMentor helps students think through programming problems, learn the right built-in tools, and practice coding in a guided environment ? without giving full code solutions.
+
+![CodeMentor home](docs/screenshots/02-home.png)
+
+## Website Documentation
+- Full visual documentation: [docs/WEBSITE_DOCUMENTATION.md](docs/WEBSITE_DOCUMENTATION.md)
+
+## What the website includes
+- **AI coaching chat** for step-by-step problem solving (no full code answers).
+- **Code Practice lab** for Python, Dart, Flutter, and C#.
+- **Google sign-in + allowlist** access control.
+- **GitHub export** for pushing practice files.
+- **Responsive IEEE CS MNU branded UI** for desktop and mobile.
+
+Powered by NVIDIA NIM (`nvidia/nemotron-3-super-49b-v1` backend-configurable), deployed with **FastAPI on Render** (backend) and a static frontend on **Vercel**.
 
 ## How the "never any code" promise is enforced (3 layers)
 

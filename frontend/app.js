@@ -16,6 +16,7 @@ const GH_PENDING_KEY = "codementor_practice_pending";
 const GH_REPO_KEY = "codementor_gh_repo";
 const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
+const PRACTICE_HINTS_KEY = "codementor_practice_hints";
 const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
 
 const STARTERS = [
@@ -164,6 +165,8 @@ const practiceSandbox = document.getElementById("practiceSandbox");
 const practiceLangs = Array.from(document.querySelectorAll(".practice-lang"));
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
+const practiceHintsToggle = document.getElementById("practiceHintsToggle");
+const practiceSuggest = document.getElementById("practiceSuggest");
 const loginGate = document.getElementById("loginGate");
 const loginWait = document.getElementById("loginWait");
 const loginError = document.getElementById("loginError");
@@ -830,6 +833,7 @@ function setPracticeLang(lang) {
   if (lang === practiceLang || !PRACTICE_STARTERS[lang]) return;
   practiceDrafts[practiceLang] = practiceCode.value;
   stopPractice(false);
+  hideSuggest();
   practiceLang = lang;
   applyPracticeLangChrome(lang);
   practiceCode.value = practiceDrafts[lang] || PRACTICE_STARTERS[lang];
@@ -1773,8 +1777,337 @@ practiceLangs.forEach((btn) => {
 practiceGitHub.onclick = connectGh;
 practicePush.onclick = pushGh;
 signOutBtn.onclick = signOutNow;
+// ── Built-in function autocomplete for Code Practice ────────────────────────
+const BUILTIN_HINTS = {
+  python: [
+    { name: "print", sig: "print(*values, sep=' ', end='\\n')", doc: "Write values to standard output.", insert: "print()", cursorBack: 1, tag: "built-in" },
+    { name: "input", sig: "input(prompt='')", doc: "Read a line of text from the user.", insert: "input()", cursorBack: 1, tag: "built-in" },
+    { name: "len", sig: "len(obj)", doc: "Return the number of items in a sequence or collection.", insert: "len()", cursorBack: 1, tag: "built-in" },
+    { name: "range", sig: "range(start, stop, step=1)", doc: "Generate an immutable sequence of integers.", insert: "range()", cursorBack: 1, tag: "built-in" },
+    { name: "enumerate", sig: "enumerate(iterable, start=0)", doc: "Yield (index, item) pairs while iterating.", insert: "enumerate()", cursorBack: 1, tag: "built-in" },
+    { name: "zip", sig: "zip(*iterables)", doc: "Pair elements across multiple iterables in parallel.", insert: "zip()", cursorBack: 1, tag: "built-in" },
+    { name: "sorted", sig: "sorted(iterable, key=None, reverse=False)", doc: "Return a new sorted list from any iterable.", insert: "sorted()", cursorBack: 1, tag: "built-in" },
+    { name: "reversed", sig: "reversed(seq)", doc: "Return a reverse iterator over a sequence.", insert: "reversed()", cursorBack: 1, tag: "built-in" },
+    { name: "sum", sig: "sum(iterable, start=0)", doc: "Return the sum of numeric items.", insert: "sum()", cursorBack: 1, tag: "built-in" },
+    { name: "min", sig: "min(iterable, key=None)", doc: "Return the smallest item in an iterable.", insert: "min()", cursorBack: 1, tag: "built-in" },
+    { name: "max", sig: "max(iterable, key=None)", doc: "Return the largest item in an iterable.", insert: "max()", cursorBack: 1, tag: "built-in" },
+    { name: "abs", sig: "abs(x)", doc: "Return the absolute value of a number.", insert: "abs()", cursorBack: 1, tag: "built-in" },
+    { name: "round", sig: "round(number, ndigits=None)", doc: "Round a number to a given precision.", insert: "round()", cursorBack: 1, tag: "built-in" },
+    { name: "all", sig: "all(iterable)", doc: "Return True if every element in the iterable is truthy.", insert: "all()", cursorBack: 1, tag: "built-in" },
+    { name: "any", sig: "any(iterable)", doc: "Return True if at least one element is truthy.", insert: "any()", cursorBack: 1, tag: "built-in" },
+    { name: "map", sig: "map(func, iterable)", doc: "Apply a function lazily to every item.", insert: "map()", cursorBack: 1, tag: "built-in" },
+    { name: "filter", sig: "filter(func, iterable)", doc: "Keep items for which func returns True.", insert: "filter()", cursorBack: 1, tag: "built-in" },
+    { name: "list", sig: "list(iterable=())", doc: "Create a mutable list.", insert: "list()", cursorBack: 1, tag: "type" },
+    { name: "dict", sig: "dict(**kwargs)", doc: "Create a key-value dictionary.", insert: "dict()", cursorBack: 1, tag: "type" },
+    { name: "set", sig: "set(iterable=())", doc: "Create a collection of unique hashable items.", insert: "set()", cursorBack: 1, tag: "type" },
+    { name: "tuple", sig: "tuple(iterable=())", doc: "Create an immutable tuple.", insert: "tuple()", cursorBack: 1, tag: "type" },
+    { name: "int", sig: "int(x, base=10)", doc: "Convert a value or string to an integer.", insert: "int()", cursorBack: 1, tag: "type" },
+    { name: "float", sig: "float(x)", doc: "Convert a value or string to a floating-point number.", insert: "float()", cursorBack: 1, tag: "type" },
+    { name: "str", sig: "str(object='')", doc: "Convert an object to its string representation.", insert: "str()", cursorBack: 1, tag: "type" },
+    { name: "bool", sig: "bool(x)", doc: "Convert a value to True or False.", insert: "bool()", cursorBack: 1, tag: "type" },
+    { name: "isinstance", sig: "isinstance(obj, class_or_tuple)", doc: "Check if an object is an instance of a type.", insert: "isinstance()", cursorBack: 1, tag: "built-in" },
+    { name: "append", sig: "list.append(item)", doc: "Add an item to the end of a list in place.", insert: "append()", cursorBack: 1, tag: "method" },
+    { name: "extend", sig: "list.extend(iterable)", doc: "Append all items from an iterable to a list.", insert: "extend()", cursorBack: 1, tag: "method" },
+    { name: "pop", sig: "seq.pop(index=-1)", doc: "Remove and return an item by index or key.", insert: "pop()", cursorBack: 1, tag: "method" },
+    { name: "get", sig: "dict.get(key, default=None)", doc: "Safely look up a key without raising KeyError.", insert: "get()", cursorBack: 1, tag: "method" },
+    { name: "items", sig: "dict.items()", doc: "Return a view of (key, value) pairs.", insert: "items()", cursorBack: 0, tag: "method" },
+    { name: "keys", sig: "dict.keys()", doc: "Return a view of dictionary keys.", insert: "keys()", cursorBack: 0, tag: "method" },
+    { name: "values", sig: "dict.values()", doc: "Return a view of dictionary values.", insert: "values()", cursorBack: 0, tag: "method" },
+    { name: "split", sig: "str.split(sep=None, maxsplit=-1)", doc: "Split a string into a list of substrings.", insert: "split()", cursorBack: 1, tag: "method" },
+    { name: "join", sig: "sep.join(iterable)", doc: "Concatenate strings using sep as the delimiter.", insert: "join()", cursorBack: 1, tag: "method" },
+    { name: "strip", sig: "str.strip(chars=None)", doc: "Remove leading and trailing whitespace or chars.", insert: "strip()", cursorBack: 0, tag: "method" },
+    { name: "replace", sig: "str.replace(old, new, count=-1)", doc: "Return a copy with occurrences replaced.", insert: "replace()", cursorBack: 1, tag: "method" },
+    { name: "math.isqrt", sig: "math.isqrt(n)", doc: "Exact integer floor square root of a non-negative int.", insert: "math.isqrt()", cursorBack: 1, tag: "math" },
+    { name: "math.sqrt", sig: "math.sqrt(x)", doc: "Return the floating-point square root of x.", insert: "math.sqrt()", cursorBack: 1, tag: "math" },
+    { name: "math.ceil", sig: "math.ceil(x)", doc: "Smallest integer greater than or equal to x.", insert: "math.ceil()", cursorBack: 1, tag: "math" },
+    { name: "math.floor", sig: "math.floor(x)", doc: "Largest integer less than or equal to x.", insert: "math.floor()", cursorBack: 1, tag: "math" },
+    { name: "collections.Counter", sig: "collections.Counter(iterable)", doc: "Count hashable items into a frequency map.", insert: "collections.Counter()", cursorBack: 1, tag: "collections" },
+    { name: "collections.defaultdict", sig: "collections.defaultdict(default_factory)", doc: "Dictionary that auto-initializes missing keys.", insert: "collections.defaultdict()", cursorBack: 1, tag: "collections" },
+    { name: "collections.deque", sig: "collections.deque(iterable=())", doc: "Double-ended queue with O(1) ends.", insert: "collections.deque()", cursorBack: 1, tag: "collections" },
+  ],
+  dart: [
+    { name: "print", sig: "print(Object? object)", doc: "Print an object's string representation to stdout.", insert: "print()", cursorBack: 1, tag: "core" },
+    { name: "stdin.readLineSync", sig: "stdin.readLineSync()", doc: "Read one line synchronously from standard input.", insert: "stdin.readLineSync()", cursorBack: 0, tag: "dart:io" },
+    { name: "int.parse", sig: "int.parse(String source)", doc: "Parse a string as an integer (throws on invalid).", insert: "int.parse()", cursorBack: 1, tag: "core" },
+    { name: "int.tryParse", sig: "int.tryParse(String source)", doc: "Parse an integer or return null if invalid.", insert: "int.tryParse()", cursorBack: 1, tag: "core" },
+    { name: "double.parse", sig: "double.parse(String source)", doc: "Parse a string as a double.", insert: "double.parse()", cursorBack: 1, tag: "core" },
+    { name: "double.tryParse", sig: "double.tryParse(String source)", doc: "Parse a double or return null if invalid.", insert: "double.tryParse()", cursorBack: 1, tag: "core" },
+    { name: "List.generate", sig: "List.generate(length, (i) => ...)", doc: "Generate a list of given length by index.", insert: "List.generate()", cursorBack: 1, tag: "List" },
+    { name: "List.filled", sig: "List.filled(length, fill)", doc: "Create a fixed-length list with a fill value.", insert: "List.filled()", cursorBack: 1, tag: "List" },
+    { name: "map", sig: "iterable.map((e) => ...)", doc: "Transform each element lazily into a new Iterable.", insert: "map()", cursorBack: 1, tag: "Iterable" },
+    { name: "where", sig: "iterable.where((e) => bool)", doc: "Filter elements matching a predicate.", insert: "where()", cursorBack: 1, tag: "Iterable" },
+    { name: "fold", sig: "iterable.fold(init, (acc, e) => ...)", doc: "Combine elements starting from an initial value.", insert: "fold()", cursorBack: 1, tag: "Iterable" },
+    { name: "reduce", sig: "iterable.reduce((a, b) => ...)", doc: "Combine elements of a non-empty iterable.", insert: "reduce()", cursorBack: 1, tag: "Iterable" },
+    { name: "forEach", sig: "iterable.forEach((e) => ...)", doc: "Invoke a callback for each element.", insert: "forEach()", cursorBack: 1, tag: "Iterable" },
+    { name: "any", sig: "iterable.any((e) => bool)", doc: "Check if at least one element matches.", insert: "any()", cursorBack: 1, tag: "Iterable" },
+    { name: "every", sig: "iterable.every((e) => bool)", doc: "Check if all elements satisfy the predicate.", insert: "every()", cursorBack: 1, tag: "Iterable" },
+    { name: "sort", sig: "list.sort([compare])", doc: "Sort a list in place.", insert: "sort()", cursorBack: 1, tag: "List" },
+    { name: "contains", sig: "collection.contains(element)", doc: "Return true if the element is present.", insert: "contains()", cursorBack: 1, tag: "method" },
+    { name: "split", sig: "str.split(pattern)", doc: "Split a string into a List<String>.", insert: "split()", cursorBack: 1, tag: "String" },
+    { name: "join", sig: "iterable.join(separator = '')", doc: "Join elements into one string.", insert: "join()", cursorBack: 1, tag: "Iterable" },
+    { name: "trim", sig: "str.trim()", doc: "Strip leading and trailing whitespace.", insert: "trim()", cursorBack: 0, tag: "String" },
+    { name: "putIfAbsent", sig: "map.putIfAbsent(key, () => val)", doc: "Look up key or compute and store its value.", insert: "putIfAbsent()", cursorBack: 1, tag: "Map" },
+    { name: "DateTime.now", sig: "DateTime.now()", doc: "Construct a DateTime for the current local time.", insert: "DateTime.now()", cursorBack: 0, tag: "core" },
+  ],
+  flutter: [
+    { name: "MaterialApp", sig: "MaterialApp(home: ...)", doc: "Root widget providing Material theme and navigation.", insert: "MaterialApp()", cursorBack: 1, tag: "widget" },
+    { name: "Scaffold", sig: "Scaffold(appBar: ..., body: ...)", doc: "Implements the basic Material visual layout structure.", insert: "Scaffold()", cursorBack: 1, tag: "widget" },
+    { name: "AppBar", sig: "AppBar(title: Text(...))", doc: "Top Material application bar widget.", insert: "AppBar()", cursorBack: 1, tag: "widget" },
+    { name: "Center", sig: "Center(child: ...)", doc: "Center a single child widget within itself.", insert: "Center()", cursorBack: 1, tag: "layout" },
+    { name: "Container", sig: "Container(padding: ..., child: ...)", doc: "Convenience widget for painting, sizing, and positioning.", insert: "Container()", cursorBack: 1, tag: "layout" },
+    { name: "Column", sig: "Column(children: [...])", doc: "Arrange children vertically in a flex layout.", insert: "Column(children: [])", cursorBack: 2, tag: "layout" },
+    { name: "Row", sig: "Row(children: [...])", doc: "Arrange children horizontally in a flex layout.", insert: "Row(children: [])", cursorBack: 2, tag: "layout" },
+    { name: "Expanded", sig: "Expanded(child: ...)", doc: "Expand a child inside a Row or Column to fill space.", insert: "Expanded()", cursorBack: 1, tag: "layout" },
+    { name: "SizedBox", sig: "SizedBox(width: ..., height: ...)", doc: "Fixed-size box or spacer between widgets.", insert: "SizedBox()", cursorBack: 1, tag: "layout" },
+    { name: "Padding", sig: "Padding(padding: ..., child: ...)", doc: "Inset a child widget by the given EdgeInsets.", insert: "Padding()", cursorBack: 1, tag: "layout" },
+    { name: "ListView.builder", sig: "ListView.builder(itemCount: ..., itemBuilder: ...)", doc: "Lazily build a scrollable list of items.", insert: "ListView.builder()", cursorBack: 1, tag: "scroll" },
+    { name: "SingleChildScrollView", sig: "SingleChildScrollView(child: ...)", doc: "Make a single overflowing child scrollable.", insert: "SingleChildScrollView()", cursorBack: 1, tag: "scroll" },
+    { name: "Text", sig: "Text('...', style: TextStyle(...))", doc: "Display a run of styled text.", insert: "Text()", cursorBack: 1, tag: "widget" },
+    { name: "ElevatedButton", sig: "ElevatedButton(onPressed: ..., child: ...)", doc: "Material elevated action button.", insert: "ElevatedButton()", cursorBack: 1, tag: "input" },
+    { name: "TextField", sig: "TextField(controller: ..., decoration: ...)", doc: "Material text input field.", insert: "TextField()", cursorBack: 1, tag: "input" },
+    { name: "Icon", sig: "Icon(Icons.star, size: 24)", doc: "Render a Material glyph icon.", insert: "Icon()", cursorBack: 1, tag: "widget" },
+    { name: "Card", sig: "Card(child: ...)", doc: "Material surface card with rounded corners and elevation.", insert: "Card()", cursorBack: 1, tag: "widget" },
+    { name: "setState", sig: "setState(() { ... })", doc: "Notify Flutter to rebuild this StatefulWidget.", insert: "setState(() {})", cursorBack: 2, tag: "state" },
+    { name: "EdgeInsets.all", sig: "EdgeInsets.all(double value)", doc: "Equal insets on all four sides.", insert: "EdgeInsets.all()", cursorBack: 1, tag: "geometry" },
+    { name: "EdgeInsets.symmetric", sig: "EdgeInsets.symmetric(horizontal: ..., vertical: ...)", doc: "Symmetrical horizontal and vertical insets.", insert: "EdgeInsets.symmetric()", cursorBack: 1, tag: "geometry" },
+    { name: "TextStyle", sig: "TextStyle(fontSize: ..., fontWeight: ...)", doc: "Define font size, weight, and color for Text.", insert: "TextStyle()", cursorBack: 1, tag: "style" },
+    { name: "MainAxisAlignment", sig: "MainAxisAlignment.center", doc: "Align children along the main axis of Row/Column.", insert: "MainAxisAlignment.", cursorBack: 0, tag: "enum" },
+    { name: "CrossAxisAlignment", sig: "CrossAxisAlignment.start", doc: "Align children along the cross axis of Row/Column.", insert: "CrossAxisAlignment.", cursorBack: 0, tag: "enum" },
+    { name: "StatelessWidget", sig: "class MyWidget extends StatelessWidget", doc: "Immutable widget without mutable internal state.", insert: "StatelessWidget", cursorBack: 0, tag: "class" },
+    { name: "StatefulWidget", sig: "class MyWidget extends StatefulWidget", doc: "Widget whose State can change over its lifetime.", insert: "StatefulWidget", cursorBack: 0, tag: "class" },
+  ],
+  csharp: [
+    { name: "Console.WriteLine", sig: "Console.WriteLine(value)", doc: "Write a value followed by a newline to stdout.", insert: "Console.WriteLine()", cursorBack: 1, tag: "System" },
+    { name: "Console.Write", sig: "Console.Write(value)", doc: "Write a value to stdout without a trailing newline.", insert: "Console.Write()", cursorBack: 1, tag: "System" },
+    { name: "Console.ReadLine", sig: "Console.ReadLine()", doc: "Read the next line of characters from stdin.", insert: "Console.ReadLine()", cursorBack: 0, tag: "System" },
+    { name: "int.Parse", sig: "int.Parse(string s)", doc: "Convert a string representation to a 32-bit integer.", insert: "int.Parse()", cursorBack: 1, tag: "System" },
+    { name: "int.TryParse", sig: "int.TryParse(string s, out int result)", doc: "Safely parse an int without throwing on invalid input.", insert: "int.TryParse()", cursorBack: 1, tag: "System" },
+    { name: "double.Parse", sig: "double.Parse(string s)", doc: "Convert a string to a double-precision float.", insert: "double.Parse()", cursorBack: 1, tag: "System" },
+    { name: "Convert.ToInt32", sig: "Convert.ToInt32(value)", doc: "Convert a base type or string to a 32-bit integer.", insert: "Convert.ToInt32()", cursorBack: 1, tag: "System" },
+    { name: "Math.Max", sig: "Math.Max(val1, val2)", doc: "Return the larger of two numbers.", insert: "Math.Max()", cursorBack: 1, tag: "Math" },
+    { name: "Math.Min", sig: "Math.Min(val1, val2)", doc: "Return the smaller of two numbers.", insert: "Math.Min()", cursorBack: 1, tag: "Math" },
+    { name: "Math.Abs", sig: "Math.Abs(value)", doc: "Return the absolute value of a number.", insert: "Math.Abs()", cursorBack: 1, tag: "Math" },
+    { name: "Math.Sqrt", sig: "Math.Sqrt(double d)", doc: "Return the square root of a number.", insert: "Math.Sqrt()", cursorBack: 1, tag: "Math" },
+    { name: "Math.Pow", sig: "Math.Pow(double x, double y)", doc: "Raise x to the power y.", insert: "Math.Pow()", cursorBack: 1, tag: "Math" },
+    { name: "string.IsNullOrEmpty", sig: "string.IsNullOrEmpty(value)", doc: "Check whether a string is null or empty.", insert: "string.IsNullOrEmpty()", cursorBack: 1, tag: "String" },
+    { name: "string.IsNullOrWhiteSpace", sig: "string.IsNullOrWhiteSpace(value)", doc: "Check if a string is null, empty, or whitespace.", insert: "string.IsNullOrWhiteSpace()", cursorBack: 1, tag: "String" },
+    { name: "string.Join", sig: "string.Join(separator, values)", doc: "Join elements of a sequence with a separator.", insert: "string.Join()", cursorBack: 1, tag: "String" },
+    { name: "Split", sig: "str.Split(separator)", doc: "Split a string into an array of substrings.", insert: "Split()", cursorBack: 1, tag: "String" },
+    { name: "Trim", sig: "str.Trim()", doc: "Remove leading and trailing whitespace.", insert: "Trim()", cursorBack: 0, tag: "String" },
+    { name: "Substring", sig: "str.Substring(startIndex, length)", doc: "Extract a substring from this instance.", insert: "Substring()", cursorBack: 1, tag: "String" },
+    { name: "Contains", sig: "collection.Contains(item)", doc: "Determine whether an element exists.", insert: "Contains()", cursorBack: 1, tag: "method" },
+    { name: "Array.Sort", sig: "Array.Sort(array)", doc: "Sort the elements of a one-dimensional array in place.", insert: "Array.Sort()", cursorBack: 1, tag: "Array" },
+    { name: "Array.Reverse", sig: "Array.Reverse(array)", doc: "Reverse the order of elements in an array.", insert: "Array.Reverse()", cursorBack: 1, tag: "Array" },
+    { name: "Enumerable.Range", sig: "Enumerable.Range(start, count)", doc: "Generate a sequence of integral numbers.", insert: "Enumerable.Range()", cursorBack: 1, tag: "LINQ" },
+    { name: "Select", sig: "seq.Select(x => ...)", doc: "Project each element of a sequence into a new form.", insert: "Select()", cursorBack: 1, tag: "LINQ" },
+    { name: "Where", sig: "seq.Where(x => bool)", doc: "Filter a sequence based on a predicate.", insert: "Where()", cursorBack: 1, tag: "LINQ" },
+    { name: "OrderBy", sig: "seq.OrderBy(x => key)", doc: "Sort elements in ascending order by key.", insert: "OrderBy()", cursorBack: 1, tag: "LINQ" },
+    { name: "TryGetValue", sig: "dict.TryGetValue(key, out value)", doc: "Safely get a dictionary value if the key exists.", insert: "TryGetValue()", cursorBack: 1, tag: "Dictionary" },
+    { name: "StringBuilder", sig: "new StringBuilder()", doc: "Mutable string buffer for efficient repeated appends.", insert: "StringBuilder()", cursorBack: 1, tag: "System.Text" },
+  ],
+};
+
+let practiceHintsEnabled = (() => {
+  try { return localStorage.getItem(PRACTICE_HINTS_KEY) !== "0"; } catch (_) { return true; }
+})();
+let suggestItems = [];
+let suggestIndex = 0;
+let suggestPrefixLen = 0;
+let suggestMirror = null;
+
+function syncHintsToggle() {
+  if (!practiceHintsToggle) return;
+  practiceHintsToggle.classList.toggle("is-on", practiceHintsEnabled);
+  practiceHintsToggle.setAttribute("aria-pressed", practiceHintsEnabled ? "true" : "false");
+  practiceHintsToggle.textContent = "";
+  const dot = document.createElement("span");
+  dot.className = "hints-dot";
+  dot.setAttribute("aria-hidden", "true");
+  practiceHintsToggle.append(dot, document.createTextNode(practiceHintsEnabled ? "Built-in hints: On" : "Built-in hints: Off"));
+  if (!practiceHintsEnabled) hideSuggest();
+}
+
+function getPrefixToken(text, caret) {
+  const before = text.slice(0, caret);
+  const match = before.match(/[A-Za-z_][A-Za-z0-9_.]*$/);
+  return match ? match[0] : "";
+}
+
+function findBuiltinMatches(lang, prefix, allowEmpty = false) {
+  const pool = BUILTIN_HINTS[lang] || [];
+  if (!prefix) return allowEmpty ? pool.slice(0, 8) : [];
+  const q = prefix.toLowerCase();
+  const scored = [];
+  for (const item of pool) {
+    const low = item.name.toLowerCase();
+    if (low === q) continue;
+    let rank = -1;
+    if (low.startsWith(q)) rank = 0;
+    else if (low.split(".").some((part) => part.startsWith(q))) rank = 1;
+    else if (low.includes(q)) rank = 2;
+    if (rank >= 0) scored.push({ item, rank });
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.item.name.localeCompare(b.item.name));
+  return scored.slice(0, 8).map((entry) => entry.item);
+}
+
+function ensureSuggestMirror() {
+  if (suggestMirror) return suggestMirror;
+  const div = document.createElement("div");
+  div.setAttribute("aria-hidden", "true");
+  Object.assign(div.style, {
+    position: "fixed",
+    left: "-9999px",
+    top: "-9999px",
+    visibility: "hidden",
+    pointerEvents: "none",
+    whiteSpace: "pre",
+    overflow: "hidden",
+  });
+  document.body.appendChild(div);
+  suggestMirror = div;
+  return div;
+}
+
+function positionSuggest(caret) {
+  const surface = practiceSuggest.parentElement;
+  if (!surface) return;
+  const cs = getComputedStyle(practiceCode);
+  const mirror = ensureSuggestMirror();
+  const props = [
+    "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+    "boxSizing", "tabSize",
+  ];
+  for (const prop of props) mirror.style[prop] = cs[prop];
+  mirror.style.width = practiceCode.clientWidth + "px";
+  mirror.textContent = practiceCode.value.slice(0, caret);
+  const marker = document.createElement("span");
+  marker.textContent = "|";
+  mirror.appendChild(marker);
+
+  const lineH = parseFloat(cs.lineHeight) || 22;
+  const rawLeft = marker.offsetLeft - practiceCode.scrollLeft;
+  const rawTop = marker.offsetTop - practiceCode.scrollTop + lineH + 4;
+  const maxLeft = Math.max(8, surface.clientWidth - practiceSuggest.offsetWidth - 8);
+  const left = Math.max(8, Math.min(rawLeft, maxLeft));
+  const popupH = practiceSuggest.offsetHeight || 180;
+  const top = rawTop + popupH > surface.clientHeight - 8
+    ? Math.max(8, marker.offsetTop - practiceCode.scrollTop - popupH - 4)
+    : Math.max(8, rawTop);
+
+  practiceSuggest.style.left = left + "px";
+  practiceSuggest.style.top = top + "px";
+}
+
+function hideSuggest() {
+  suggestItems = [];
+  suggestIndex = 0;
+  suggestPrefixLen = 0;
+  if (practiceSuggest) {
+    practiceSuggest.classList.add("hidden");
+    practiceSuggest.innerHTML = "";
+  }
+}
+
+function renderSuggest(items, prefixLen) {
+  if (!practiceSuggest || !items.length) {
+    hideSuggest();
+    return;
+  }
+  suggestItems = items;
+  suggestPrefixLen = prefixLen;
+  if (suggestIndex >= items.length) suggestIndex = 0;
+
+  practiceSuggest.innerHTML = "";
+  items.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "suggest-item" + (idx === suggestIndex ? " is-selected" : "");
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", idx === suggestIndex ? "true" : "false");
+
+    const top = document.createElement("div");
+    top.className = "suggest-top";
+    const sig = document.createElement("span");
+    sig.className = "suggest-sig";
+    sig.textContent = item.sig;
+    const tag = document.createElement("span");
+    tag.className = "suggest-tag";
+    tag.textContent = item.tag;
+    top.append(sig, tag);
+
+    const doc = document.createElement("div");
+    doc.className = "suggest-doc";
+    doc.textContent = item.doc;
+
+    btn.append(top, doc);
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      acceptSuggest(idx);
+    });
+    practiceSuggest.appendChild(btn);
+  });
+
+  const foot = document.createElement("div");
+  foot.className = "practice-suggest-foot";
+  foot.textContent = "Tab or Enter to insert • ↑↓ to navigate • Esc to close";
+  practiceSuggest.appendChild(foot);
+
+  practiceSuggest.classList.remove("hidden");
+  positionSuggest(practiceCode.selectionStart);
+}
+
+function refreshSuggestSelection() {
+  if (!practiceSuggest) return;
+  const rows = practiceSuggest.querySelectorAll(".suggest-item");
+  rows.forEach((row, idx) => {
+    const active = idx === suggestIndex;
+    row.classList.toggle("is-selected", active);
+    row.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) row.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function acceptSuggest(idx = suggestIndex) {
+  const item = suggestItems[idx];
+  if (!item) return;
+  const caret = practiceCode.selectionStart;
+  const start = caret - suggestPrefixLen;
+  const val = practiceCode.value;
+  practiceCode.value = val.slice(0, start) + item.insert + val.slice(practiceCode.selectionEnd);
+  const nextCaret = start + item.insert.length - (item.cursorBack || 0);
+  practiceCode.focus();
+  practiceCode.setSelectionRange(nextCaret, nextCaret);
+  practiceDrafts[practiceLang] = practiceCode.value;
+  hideSuggest();
+}
+
+function updateSuggest(allowEmpty = false) {
+  if (!practiceHintsEnabled || practiceCode.readOnly || practiceCode.selectionStart !== practiceCode.selectionEnd) {
+    hideSuggest();
+    return;
+  }
+  const prefix = getPrefixToken(practiceCode.value, practiceCode.selectionStart);
+  const items = findBuiltinMatches(practiceLang, prefix, allowEmpty);
+  if (!items.length) {
+    hideSuggest();
+    return;
+  }
+  suggestIndex = 0;
+  renderSuggest(items, prefix.length);
+}
+
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
+  updateSuggest(false);
+});
+practiceCode.addEventListener("scroll", () => {
+  if (suggestItems.length) positionSuggest(practiceCode.selectionStart);
+});
+practiceCode.addEventListener("blur", () => {
+  setTimeout(hideSuggest, 120);
 });
 practiceCode.addEventListener("paste", (e) => {
   e.preventDefault();
@@ -1788,10 +2121,64 @@ practiceCode.addEventListener("dragover", (e) => e.preventDefault());
 practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
+    hideSuggest();
     runPractice();
+    return;
+  }
+  if (e.ctrlKey && e.code === "Space") {
+    e.preventDefault();
+    if (!practiceHintsEnabled) {
+      practiceHintsEnabled = true;
+      try { localStorage.setItem(PRACTICE_HINTS_KEY, "1"); } catch (_) {}
+      syncHintsToggle();
+    }
+    updateSuggest(true);
+    return;
+  }
+  if (suggestItems.length) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      suggestIndex = (suggestIndex + 1) % suggestItems.length;
+      refreshSuggestSelection();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      suggestIndex = (suggestIndex - 1 + suggestItems.length) % suggestItems.length;
+      refreshSuggestSelection();
+      return;
+    }
+    if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      acceptSuggest(suggestIndex);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      hideSuggest();
+      return;
+    }
   }
 });
-practiceDialog.addEventListener("close", () => stopPractice(practiceBusy));
+if (practiceHintsToggle) {
+  practiceHintsToggle.onclick = () => {
+    practiceHintsEnabled = !practiceHintsEnabled;
+    try { localStorage.setItem(PRACTICE_HINTS_KEY, practiceHintsEnabled ? "1" : "0"); } catch (_) {}
+    syncHintsToggle();
+    practiceCode.focus();
+  };
+}
+practiceDialog.addEventListener("cancel", (e) => {
+  if (suggestItems.length) {
+    e.preventDefault();
+    hideSuggest();
+  }
+});
+practiceDialog.addEventListener("close", () => {
+  hideSuggest();
+  stopPractice(practiceBusy);
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeSidebar();
 });
@@ -1807,6 +2194,7 @@ function restore() {
 }
 
 applyPracticeLangChrome(practiceLang);
+syncHintsToggle();
 restore();
 initAuth();
 handleAuthReturn();
