@@ -928,8 +928,6 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .practice-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .practice-code-pane { grid-area: code; }
 .practice-output-pane { grid-area: output; }
-.practice-input-pane { grid-area: input; }
-.practice-input-pane.hidden { display: none; }
 .practice-body.interactive { grid-template-rows: minmax(0, 1fr); grid-template-areas: "code output"; }
 .pane-chrome {
   display: flex; align-items: center; gap: 10px; padding: 10px 14px;
@@ -1039,12 +1037,12 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   .practice-langs { width: 100%; overflow-x: auto; scrollbar-width: none; }
   .practice-body {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(190px, 0.95fr) minmax(150px, 1fr) auto;
-    grid-template-areas: "code" "output" "input";
+    grid-template-rows: minmax(220px, 1fr) minmax(180px, 0.9fr);
+    grid-template-areas: "code" "output";
     padding: 14px 16px; gap: 12px;
   }
   .practice-body.interactive {
-    grid-template-rows: minmax(190px, 0.95fr) minmax(150px, 1fr);
+    grid-template-rows: minmax(220px, 1fr) minmax(180px, 0.9fr);
     grid-template-areas: "code" "output";
   }
   .practice-foot { flex-direction: column; align-items: stretch; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); }

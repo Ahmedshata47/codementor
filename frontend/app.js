@@ -72,7 +72,7 @@ const PRACTICE_INTROS = {
   flutter:
     "Runs Flutter in your browser. First run downloads about 37 MB and imports resolve automatically. Needs Chrome or Edge 130+.",
   csharp:
-    "Runs on a Piston runner (default: emkc.org). The public Piston API now requires whitelisting; host your own instance and set window.CODEMENTOR_PISTON_URL if needed. Your code is sent to that runner. Console input comes from the Input box.",
+    "Runs on a Piston runner (default: emkc.org, with Wandbox fallback). Public Piston may require whitelisting; host your own instance and set window.CODEMENTOR_PISTON_URL if needed. Console input uses prompts when needed.",
 };
 
 const DART_SDK_PACKAGES = new Set([
@@ -89,7 +89,7 @@ const PRACTICE_NOTES = {
   python: "Python 3.14 · runs locally · prompts for input/args · network for imports",
   dart: "Dart · compiled in-browser · no server",
   flutter: "Flutter web · compiled in-browser · no server",
-  csharp: "C# - executed on a Piston runner (emkc.org is whitelist-only now) - input from the Input box",
+  csharp: "C# - runs on a remote runner - prompts for Console input when needed",
 };
 
 const DART_WASM_VERSION = "0.7.0";
@@ -154,7 +154,6 @@ const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
 const practiceCode = document.getElementById("practiceCode");
-const practiceInput = document.getElementById("practiceInput");
 const practiceOutput = document.getElementById("practiceOutput");
 const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
@@ -175,10 +174,7 @@ const userEmail = document.getElementById("userEmail");
 const signOutBtn = document.getElementById("signOut");
 
 const practiceBody = practiceDialog.querySelector(".practice-body");
-const practiceInputPane = practiceInput.closest(".practice-input-pane");
-const practiceInputLabel = practiceInputPane
-  ? practiceInputPane.querySelector(".practice-label")
-  : null;
+
 
 // ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
 // The backend strips fenced code before anything gets here, so we only need
@@ -661,30 +657,34 @@ function setPracticeBusy(on) {
   practiceCode.readOnly = on;
 }
 
-function practiceInputCount(code) {
-  const stripped = String(code)
-    .split("\n")
-    .map((line) => line.replace(/#.*$/, ""))
-    .join("\n");
-  const matches = stripped.match(/\binput\s*\(/g);
-  return matches ? matches.length : 0;
+
+
+function codeUsesStdin(lang, code) {
+  if (lang === "python") return /\binput\s*\(/.test(String(code));
+  if (lang === "csharp") return csharpUsesStdin(code);
+  return false;
 }
 
-function practiceNeedsInput() {
-  return !practiceStdinSAB && practiceInputCount(practiceCode.value) > 0;
-}
-
-function setPracticeInputPane(show) {
-  if (!practiceInputPane) return;
-  practiceInputPane.classList.toggle("hidden", !show);
-  if (practiceBody) practiceBody.classList.toggle("interactive", !show);
-  if (show && practiceInputLabel) {
-    const count = practiceInputCount(practiceCode.value);
-    practiceInputLabel.textContent =
-      count > 1
-        ? `Input · ${count} lines for ${count} input() calls`
-        : "Input · one line per input()";
-  }
+function makePromptStdin(lang, code) {
+  let count = 0;
+  const limit = lang === "csharp" ? 200 : 5000;
+  return {
+    isatty: false,
+    read(buf) {
+      if (count >= limit) return 0;
+      const promptText = (lang === "csharp" && /\bReadKey\s*\(/.test(String(code)))
+        ? "Console.ReadKey (Cancel to end input)"
+        : (lang === "csharp" ? "Console.ReadLine (Cancel to end input)" : "Python input (Cancel to end input)");
+      const value = window.prompt(promptText);
+      const atEof = value === null;
+      const line = atEof ? "" : String(value);
+      const bytes = new TextEncoder().encode(atEof ? "" : (line + "\n"));
+      if (bytes.length) buf.set(bytes.subarray(0, buf.length));
+      if (!atEof) writePracticeOutput(line + "\n", "out");
+      count += 1;
+      return Math.min(bytes.length, buf.length);
+    },
+  };
 }
 
 function answerPracticePrompt(promptText) {
@@ -832,12 +832,11 @@ function setPracticeLang(lang) {
   practiceLang = lang;
   applyPracticeLangChrome(lang);
   practiceCode.value = practiceDrafts[lang] || PRACTICE_STARTERS[lang];
-  practiceInput.value = lang === "python" ? PRACTICE_INPUT_STARTER : "";
+
   showPracticeOutput(lang !== "flutter");
   clearPracticeOutput(practicePromptFor(lang));
   setPracticeState("Ready");
   setPracticeBusy(false);
-  setPracticeInputPane(false);
   practiceCode.focus();
 }
 
@@ -903,7 +902,6 @@ async function runDartPractice(engine) {
   const id = practiceRunId;
   const dependencies = dartPackageDependencies(code);
   practiceDrafts[engine] = code;
-  setPracticeInputPane(false);
   showPracticeOutput(engine === "dart");
   clearPracticeOutput("");
   setPracticeState(
@@ -951,9 +949,7 @@ async function runDartPractice(engine) {
   }
 }
 
-function csharpUsesStdin(code) {
-  return /\bConsole\s*\.\s*Read(Line|Key)\b/.test(String(code));
-}
+
 
 async function runCsharpPractice() {
   const code = practiceCode.value;
@@ -964,19 +960,27 @@ async function runCsharpPractice() {
     return;
   }
 
-  if (csharpUsesStdin(code) && !practiceInput.value.trim()) {
-    setPracticeInputPane(true);
-    setPracticeState("Add input, then Run");
-    practiceInput.focus();
-    return;
+  let stdin = "";
+  const needs = csharpUsesStdin(code);
+  if (needs) {
+    const lines = [];
+    const max = 50;
+    for (let i = 0; i < max; i++) {
+      const value = window.prompt(i === 0 ? "Console input (Cancel to stop)" : "Console input line " + (i + 1) + " (Cancel to stop)");
+      if (value === null) break;
+      lines.push(String(value));
+      writePracticeOutput(String(value) + "\n", "out");
+      if (!/\bReadLine\s*\(/.test(code) && /\bReadKey\s*\(/.test(code)) break;
+      if ((code.match(/\bConsole\s*\.\s*ReadLine\s*\(/g) || []).length <= lines.length) break;
+    }
+    stdin = lines.join("\n") + (lines.length ? "\n" : "");
   }
 
   practiceRunId += 1;
   const id = practiceRunId;
   practiceDrafts.csharp = code;
-  setPracticeInputPane(false);
   showPracticeOutput(true);
-  clearPracticeOutput("");
+  if (!stdin) clearPracticeOutput("");
   setPracticeState("Running C#...", "busy");
   setPracticeBusy(true);
   csharpAbort = new AbortController();
@@ -990,7 +994,7 @@ async function runCsharpPractice() {
         language: "csharp",
         version: "*",
         files: [{ name: "Main.cs", content: code }],
-        stdin: practiceInput.value,
+        stdin,
       }),
     });
     if (id !== practiceRunId) return;
@@ -1005,7 +1009,7 @@ async function runCsharpPractice() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: csharpAbort.signal,
-          body: JSON.stringify({ compiler: "mono-6.12.0.199", code: code, stdin: practiceInput.value }),
+          body: JSON.stringify({ compiler: "mono-6.12.0.199", code: code, stdin: stdin }),
         });
         if (id !== practiceRunId) return;
         const w = await wb.json().catch(() => ({}));
@@ -1111,7 +1115,7 @@ function ghSavePendingPractice() {
   try {
     localStorage.setItem(
       GH_PENDING_KEY,
-      JSON.stringify({ lang: practiceLang, code: practiceCode.value, input: practiceInput.value })
+      JSON.stringify({ lang: practiceLang, code: practiceCode.value })
     );
   } catch (_) {}
 }
@@ -1129,12 +1133,11 @@ function ghRestorePendingPractice() {
   practiceDrafts[pending.lang] = pending.code || PRACTICE_STARTERS[pending.lang];
   applyPracticeLangChrome(practiceLang);
   practiceCode.value = practiceDrafts[pending.lang];
-  practiceInput.value = pending.input || (practiceLang === "python" ? PRACTICE_INPUT_STARTER : "");
+
   showPracticeOutput(practiceLang !== "flutter");
   clearPracticeOutput(practicePromptFor(practiceLang));
   setPracticeState("Ready");
   setPracticeBusy(false);
-  setPracticeInputPane(false);
   return true;
 }
 
@@ -1467,15 +1470,12 @@ function openPractice() {
   if (!practiceCode.value.trim()) {
     practiceCode.value = practiceDrafts[practiceLang] || PRACTICE_STARTERS[practiceLang];
   }
-  if (!practiceInput.value && practiceLang === "python") {
-    practiceInput.value = PRACTICE_INPUT_STARTER;
-  }
+
   if (!practiceOutput.textContent) {
     clearPracticeOutput(practicePromptFor(practiceLang));
   }
   if (!practiceDialog.open) practiceDialog.showModal();
   showPracticeOutput(practiceLang !== "flutter");
-  setPracticeInputPane(false);
   practiceCode.focus();
 }
 
@@ -1483,12 +1483,11 @@ function resetPractice() {
   stopPractice(false);
   practiceDrafts[practiceLang] = PRACTICE_STARTERS[practiceLang];
   practiceCode.value = PRACTICE_STARTERS[practiceLang];
-  practiceInput.value = practiceLang === "python" ? PRACTICE_INPUT_STARTER : "";
+
   showPracticeOutput(practiceLang !== "flutter");
   clearPracticeOutput(practicePromptFor(practiceLang));
   setPracticeState("Ready");
   setPracticeBusy(false);
-  setPracticeInputPane(false);
   practiceCode.focus();
 }
 
@@ -1509,19 +1508,7 @@ function runPractice() {
     setPracticeState("Empty", "error");
     return;
   }
-
-  if (practiceNeedsInput()) {
-    if (practiceInputPane && practiceInputPane.classList.contains("hidden")) {
-      setPracticeInputPane(true);
-      setPracticeState("Add input, then Run");
-      practiceInput.focus();
-      return;
-    }
-  } else {
-    setPracticeInputPane(false);
-  }
-
-  let args = [];
+let args = [];
   if (practiceUsesArgv(code)) {
     const raw = window.prompt(
       "Command-line arguments (space-separated)",
@@ -1538,7 +1525,7 @@ function runPractice() {
   setPracticeBusy(true);
 
   try {
-    const payload = { id, code, input: practiceInput.value, args };
+    const payload = { id, code, input: "", args, promptStdin: !practiceStdinSAB && codeUsesStdin("python", code) };
     if (practiceStdinSAB) payload.stdinSAB = practiceStdinSAB;
     ensurePracticeWorker().postMessage(payload);
   } catch (err) {
@@ -1738,7 +1725,6 @@ practicePush.onclick = pushGh;
 signOutBtn.onclick = signOutNow;
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
-  setPracticeInputPane(false);
 });
 practiceCode.addEventListener("paste", (e) => {
   e.preventDefault();

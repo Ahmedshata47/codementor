@@ -146,7 +146,7 @@ function setInteractiveStdin(pyodide, sab) {
 }
 
 self.onmessage = async (event) => {
-  const { id, code, input, stdinSAB, args } = event.data || {};
+  const { id, code, input, stdinSAB, args, promptStdin } = event.data || {};
   if (!id) return;
   currentId = id;
   lastStdout = "";
