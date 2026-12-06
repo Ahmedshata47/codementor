@@ -134,7 +134,7 @@ def _backend_origin(request: Request) -> str:
 
 
 def _github_redirect(frontend: str, fragment: str) -> RedirectResponse:
-    return RedirectResponse(f"{frontend}/#{fragment}")
+    return RedirectResponse(f"{frontend}/#{fragment}", status_code=303)
 
 
 def _gh_headers(token: str) -> dict:
@@ -226,7 +226,7 @@ def auth_google(req: GoogleLoginRequest):
 def auth_google_callback(request: Request, g_csrf_token: str = Form(""), credential: str = Form("")):
     frontend = _frontend_origin()
     cookie_csrf = request.cookies.get("g_csrf_token", "")
-    if not credential or not cookie_csrf or cookie_csrf != g_csrf_token:
+    if not credential or (cookie_csrf and cookie_csrf != g_csrf_token):
         return _github_redirect(frontend, "auth_error=" + quote("Google sign-in failed the security check."))
     try:
         email, name = _verify_google_credential(credential)
