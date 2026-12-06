@@ -961,17 +961,19 @@ async function runCsharpPractice() {
   }
 
   let stdin = "";
-  const needs = csharpUsesStdin(code);
-  if (needs) {
+  if (csharpUsesStdin(code)) {
+    const readLineCount = (code.match(/\bConsole\s*\.\s*ReadLine\s*\(/g) || []).length;
+    const readKeyCount = (code.match(/\bConsole\s*\.\s*ReadKey\s*\(/g) || []).length;
+    const max = Math.min(20, Math.max(1, readLineCount + readKeyCount));
     const lines = [];
-    const max = 50;
     for (let i = 0; i < max; i++) {
-      const value = window.prompt(i === 0 ? "Console input (Cancel to stop)" : "Console input line " + (i + 1) + " (Cancel to stop)");
+      const label = readKeyCount && !readLineCount ? "Console.ReadKey (Cancel to stop)" : (i === 0 ? "Console input (Cancel to stop)" : "Console input line " + (i + 1) + " (Cancel to stop)");
+      const value = window.prompt(label);
       if (value === null) break;
       lines.push(String(value));
       writePracticeOutput(String(value) + "\n", "out");
-      if (!/\bReadLine\s*\(/.test(code) && /\bReadKey\s*\(/.test(code)) break;
-      if ((code.match(/\bConsole\s*\.\s*ReadLine\s*\(/g) || []).length <= lines.length) break;
+      if (readKeyCount && !readLineCount) break;
+      if (readLineCount && lines.length >= readLineCount) break;
     }
     stdin = lines.join("\n") + (lines.length ? "\n" : "");
   }
@@ -983,58 +985,103 @@ async function runCsharpPractice() {
   if (!stdin) clearPracticeOutput("");
   setPracticeState("Running C#...", "busy");
   setPracticeBusy(true);
-  csharpAbort = new AbortController();
 
-  try {
-    const res = await fetch(PISTON_URL, {
+  const runWandbox = async () => {
+    const controller = new AbortController();
+    csharpAbort = controller;
+    setPracticeState("Running C#...", "busy");
+    const wbRes = await fetch("https://wandbox.org/api/compile.json", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: csharpAbort.signal,
-      body: JSON.stringify({
-        language: "csharp",
-        version: "*",
-        files: [{ name: "Main.cs", content: code }],
-        stdin,
-      }),
+      signal: controller.signal,
+      body: JSON.stringify({ compiler: "mono-6.12.0.199", code: code, stdin: stdin }),
     });
-    if (id !== practiceRunId) return;
-    const data = await res.json().catch(() => ({}));
+    if (id !== practiceRunId) return null;
+    const w = await wbRes.json().catch(() => ({}));
+    if (!wbRes.ok) throw new Error((w && (w.message || w.error)) || "Backup C# runner failed (HTTP " + wbRes.status + ").");
+    return w;
+  };
 
-    if (!res.ok) {
-      const msg = (data && (data.message || data.error)) || "";
-      const blocked = res.status === 401 || /whitelist|access denied|not authorized/i.test(msg);
-      if (blocked && PISTON_URL.includes("emkc.org")) {
-        setPracticeState("Trying backup runner...", "busy");
-        const wb = await fetch("https://wandbox.org/api/compile.json", {
+  const showWandbox = (w) => {
+    const out = [w.compiler_error, w.compiler_output, w.program_output, w.program_error].filter(Boolean).join("");
+    if (out) writePracticeOutput(out.endsWith("\n") ? out : out + "\n", (w.program_error || w.compiler_error) ? "error" : "out");
+    else writePracticeOutput("(no output)\n", "out");
+    const failed = (w.status && w.status !== "0") || Boolean(w.compiler_error) || Boolean(w.program_error);
+    setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
+  };
+
+  try {
+    let usedFallback = false;
+    if (PISTON_URL.includes("emkc.org")) {
+      try {
+        const controller = new AbortController();
+        csharpAbort = controller;
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const res = await fetch(PISTON_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: csharpAbort.signal,
-          body: JSON.stringify({ compiler: "mono-6.12.0.199", code: code, stdin: stdin }),
+          signal: controller.signal,
+          body: JSON.stringify({
+            language: "csharp",
+            version: "*",
+            files: [{ name: "Main.cs", content: code }],
+            stdin,
+          }),
+        }).finally(() => clearTimeout(timeout));
+        if (id !== practiceRunId) return;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || "piston-http-" + res.status);
+        const run = data.run || {};
+        const compile = data.compile;
+        let text = "";
+        if (compile) text += (compile.stdout || "") + (compile.stderr || "");
+        if (run.stdout) text += run.stdout;
+        const errText = run.stderr || "";
+        if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
+        if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
+        if (!text && !errText) writePracticeOutput("(no output)\n", "out");
+        const failed = Boolean(run.code);
+        setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
+        return;
+      } catch (e) {
+        if (id !== practiceRunId) return;
+        if (e && e.name === "AbortError" && csharpAbort === null) return;
+        usedFallback = true;
+      }
+    }
+
+    if (usedFallback || !PISTON_URL.includes("emkc.org")) {
+      const controller = new AbortController();
+      csharpAbort = controller;
+      // if custom URL, try it directly; if emkc failed, try wandbox
+      if (!PISTON_URL.includes("emkc.org")) {
+        const res = await fetch(PISTON_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({ language: "csharp", version: "*", files: [{ name: "Main.cs", content: code }], stdin }),
         });
         if (id !== practiceRunId) return;
-        const w = await wb.json().catch(() => ({}));
-        if (!wb.ok) throw new Error("Backup C# runner failed (HTTP " + wb.status + ").");
-        const out = [w.compiler_error, w.compiler_output, w.program_output, w.program_error].filter(Boolean).join("");
-        if (out) writePracticeOutput(out.endsWith("\n") ? out : out + "\n", (w.program_error || w.compiler_error) ? "error" : "out");
-        else writePracticeOutput("(no output)\n", "out");
-        const failed = (w.status && w.status !== "0") || Boolean(w.compiler_error) || Boolean(w.program_error);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error((data && (data.message || data.error)) || "The C# runner failed (HTTP " + res.status + ").");
+        const run = data.run || {};
+        const compile = data.compile;
+        let text = "";
+        if (compile) text += (compile.stdout || "") + (compile.stderr || "");
+        if (run.stdout) text += run.stdout;
+        const errText = run.stderr || "";
+        if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
+        if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
+        if (!text && !errText) writePracticeOutput("(no output)\n", "out");
+        const failed = Boolean(run.code);
         setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
         return;
       }
-      throw new Error(msg || "The C# runner failed (HTTP " + res.status + ").");
+      const w = await runWandbox();
+      if (w === null || id !== practiceRunId) return;
+      showWandbox(w);
+      return;
     }
-
-    const run = data.run || {};
-    const compile = data.compile;
-    let text = "";
-    if (compile) text += (compile.stdout || "") + (compile.stderr || "");
-    if (run.stdout) text += run.stdout;
-    const errText = run.stderr || "";
-    if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
-    if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
-    if (!text && !errText) writePracticeOutput("(no output)\n", "out");
-    const failed = Boolean(run.code);
-    setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
   } catch (err) {
     if (id !== practiceRunId) return;
     showPracticeOutput(true);
@@ -1289,6 +1336,7 @@ function handleGhReturn() {
       sessionStorage.setItem(GH_SESSION_KEY, sid);
     } catch (_) {}
   }
+  updateGhUi();
   ghRestorePendingPractice();
 
   if (!practiceDialog.open) practiceDialog.showModal();
@@ -1467,6 +1515,7 @@ async function initAuth() {
 function openPractice() {
   applyPracticeLangChrome(practiceLang);
   updateGhUi();
+  if (ghSession) refreshGhUser();
   if (!practiceCode.value.trim()) {
     practiceCode.value = practiceDrafts[practiceLang] || PRACTICE_STARTERS[practiceLang];
   }
