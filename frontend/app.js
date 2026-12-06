@@ -1376,6 +1376,7 @@ function handleAuthReturn() {
     appSession = sid;
     try {
       localStorage.setItem(APP_SESSION_KEY, sid);
+      localStorage.setItem("codementor_signed_before", "1");
     } catch (_) {}
   }
   updateSignInUi();
@@ -1422,6 +1423,7 @@ async function initAuth() {
       if (res.ok) {
         const me = await res.json();
         if (userEmail) userEmail.textContent = me.email || "";
+        try { localStorage.setItem("codementor_signed_before", "1"); } catch (_) {}
         if (loginGate) loginGate.classList.add("hidden");
         if (loginWait) loginWait.classList.add("hidden");
         updateSignInUi();

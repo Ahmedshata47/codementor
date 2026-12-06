@@ -25,7 +25,8 @@
       </div>
       <div class="login-divider"></div>
       <p class="login-product">CodeMentor</p>
-      <h1>Welcome back</h1>
+      <h1 id="loginTitle">Welcome</h1>
+      <script>(function(){try{if(localStorage.getItem("codementor_signed_before")){var el=document.getElementById("loginTitle");if(el)el.textContent="Welcome back";}}catch(_){} })();</script>
       <p class="login-copy">The official programming coaching platform for the IEEE CS MNU Student Chapter. Sign in with your chapter Google account to continue.</p>
       <div id="googleBtn" class="login-btn"></div>
       <p id="loginWait" class="login-status">Checking sign-in...</p>
