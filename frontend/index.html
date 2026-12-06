@@ -106,56 +106,81 @@
   </div>
 
   <dialog id="practiceDialog" class="practice-dialog" aria-labelledby="practiceTitle">
-    <div class="practice-head">
-      <div>
-        <h2 id="practiceTitle">Code practice</h2>
-        <p id="practiceIntro">Runs in your browser with Pyodide. First run downloads about 10 MB. Python input() opens a prompt when needed.</p>
-      </div>
-      <button id="practiceClose" class="practice-close" type="button" aria-label="Close practice">×</button>
-    </div>
-
-    <div class="practice-toolbar">
-      <div class="practice-langs" role="tablist" aria-label="Language">
-        <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true">Python</button>
-        <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false">Dart</button>
-        <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false">Flutter</button>
-        <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false">C#</button>
-      </div>
-      <div class="practice-gh">
-        <button id="practiceGitHub" class="ghost" type="button">Connect GitHub</button>
-        <button id="practicePush" class="ghost hidden" type="button">Push</button>
-      </div>
-    </div>
-
-    <div class="practice-body">
-      <label class="practice-pane practice-code-pane">
-        <span class="practice-label">Your code</span>
-        <textarea id="practiceCode" class="practice-code" spellcheck="false"
-          autocapitalize="off" autocomplete="off" wrap="off"></textarea>
-      </label>
-
-      <div class="practice-pane practice-output-pane">
-        <div class="practice-output-head">
-          <span id="practiceOutputLabel" class="practice-label">Output</span>
-          <span id="practiceState" class="practice-state" role="status" aria-live="polite">Ready</span>
+    <div class="practice-shell">
+      <div class="practice-head">
+        <div class="practice-head-left">
+          <div class="practice-badge">
+            <span class="practice-badge-dot" aria-hidden="true"></span>
+            IEEE CS LAB
+          </div>
+          <h2 id="practiceTitle"><span class="practice-title-icon" aria-hidden="true">&lt;/&gt;</span> Code Practice</h2>
+          <p id="practiceIntro">Runs in your browser with Pyodide. First run downloads about 10 MB. Python input() opens a prompt when needed.</p>
         </div>
-        <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
-        <div id="practicePreview" class="practice-preview hidden"></div>
+        <button id="practiceClose" class="practice-close" type="button" aria-label="Close practice">
+          <span aria-hidden="true">&times;</span>
+        </button>
       </div>
 
-      <label class="practice-pane practice-input-pane">
-        <span class="practice-label">Input · one line per input()</span>
-        <textarea id="practiceInput" class="practice-input" spellcheck="false"
-          autocapitalize="off" autocomplete="off" placeholder="One line per input() call"></textarea>
-      </label>
-    </div>
+      <div class="practice-toolbar">
+        <div class="practice-langs" role="tablist" aria-label="Language">
+          <button class="practice-lang is-active" type="button" data-lang="python" role="tab" aria-selected="true"><span class="lang-dot"></span>Python</button>
+          <button class="practice-lang" type="button" data-lang="dart" role="tab" aria-selected="false"><span class="lang-dot"></span>Dart</button>
+          <button class="practice-lang" type="button" data-lang="flutter" role="tab" aria-selected="false"><span class="lang-dot"></span>Flutter</button>
+          <button class="practice-lang" type="button" data-lang="csharp" role="tab" aria-selected="false"><span class="lang-dot"></span>C#</button>
+        </div>
+        <div class="practice-gh">
+          <button id="practiceGitHub" class="ghost practice-gh-btn" type="button">
+            <svg class="gh-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38l-.01-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.62 7.62 0 0 1 4.01 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+            Connect GitHub
+          </button>
+          <button id="practicePush" class="ghost practice-gh-btn hidden" type="button">Push to GitHub</button>
+        </div>
+      </div>
 
-    <div class="practice-foot">
-      <p id="practiceNote" class="practice-note">Python 3.14 · runs locally · prompts for input/args · network for imports</p>
-      <div class="practice-buttons">
-        <button id="practiceReset" class="ghost" type="button">Reset</button>
-        <button id="practiceStop" class="ghost practice-stop hidden" type="button">Stop</button>
-        <button id="practiceRun" class="send" type="button">Run</button>
+      <div class="practice-body">
+        <div class="practice-pane practice-code-pane">
+          <div class="pane-chrome">
+            <div class="pane-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="practice-label">Your code</span>
+            <span class="pane-meta">editor</span>
+          </div>
+          <div class="pane-surface">
+            <textarea id="practiceCode" class="practice-code" spellcheck="false"
+              autocapitalize="off" autocomplete="off" wrap="off" aria-label="Your code"></textarea>
+          </div>
+        </div>
+
+        <div class="practice-pane practice-output-pane">
+          <div class="pane-chrome">
+            <div class="pane-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span id="practiceOutputLabel" class="practice-label">Output</span>
+            <span id="practiceState" class="practice-state" role="status" aria-live="polite">Ready</span>
+          </div>
+          <div class="pane-surface pane-surface-output">
+            <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
+            <div id="practicePreview" class="practice-preview hidden"></div>
+          </div>
+        </div>
+
+        <div class="practice-pane practice-input-pane">
+          <div class="pane-chrome pane-chrome-compact">
+            <span class="practice-label">Input</span>
+            <span class="pane-meta">one line per input()</span>
+          </div>
+          <div class="pane-surface pane-surface-input">
+            <textarea id="practiceInput" class="practice-input" spellcheck="false"
+              autocapitalize="off" autocomplete="off" placeholder="One line per input() call" aria-label="Program input"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="practice-foot">
+        <p id="practiceNote" class="practice-note">Python 3.14 &bull; runs locally &bull; prompts for input/args &bull; network for imports</p>
+        <div class="practice-buttons">
+          <button id="practiceReset" class="ghost" type="button">Reset</button>
+          <button id="practiceStop" class="ghost practice-stop hidden" type="button">Stop</button>
+          <button id="practiceRun" class="send practice-run" type="button"><span class="run-icon" aria-hidden="true">&#9654;</span> Run code</button>
+        </div>
       </div>
     </div>
   </dialog>
