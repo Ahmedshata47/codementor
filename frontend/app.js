@@ -1999,8 +1999,9 @@ function runPractice() {
 // ── Python Notebook Mode ──────────────────────────────────────────────────
 function autoResizeCell(el) {
   if (!el) return;
+  const min = window.matchMedia && window.matchMedia("(max-width: 560px)").matches ? 48 : 56;
   el.style.height = "auto";
-  el.style.height = Math.max(180, el.scrollHeight) + "px";
+  el.style.height = Math.max(min, el.scrollHeight) + "px";
 }
 
 function updateNotebookCellOutput(cell) {
