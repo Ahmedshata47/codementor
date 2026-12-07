@@ -189,6 +189,60 @@ sys_msg = rules_captured.get("messages", [{}])[0].get("content", "")
 check("custom instructions included in system prompt", "Only hint built-ins." in sys_msg)
 check("coach mode enforces single-line stop & truncation", "\n" in rules_captured.get("stop", []) and r.json().get("completion") == "len(x)")
 
+# 10. Top-level statement scope strips mid-file imports, duplicate splits, and caps to 1 statement
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            content=(
+                "from sklearn.linear_model import LogisticRegression\n"
+                "y = np.random.randint(0, 2, 10)\n"
+                "X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.2)\n"
+                "# Fit model\n"
+                "model = LogisticRegression()"
+            )
+        ))]
+    ))))
+r = client.post("/api/complete", json={
+    "language": "python",
+    "prefix": "x = pd.DataFrame(np.random.rand(10, 4))\ntrain, test = train_test_split(x, test_size=0.2)\n",
+})
+check(
+    "top-level statement strips midfile import & caps to 1 statement",
+    r.json().get("completion") == "y = np.random.randint(0, 2, 10)",
+    repr(r.json()),
+)
+
+# 11. stopAtSimilarLines drops duplicate split if generated first
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            content="X_train, X_test = train_test_split(x, test_size=0.2)"
+        ))]
+    ))))
+r = client.post("/api/complete", json={
+    "language": "python",
+    "prefix": "x = [1, 2, 3]\ntrain, test = train_test_split(x, test_size=0.2)\n",
+})
+check("stopAtSimilarLines blocks duplicate train_test_split", r.json().get("completion") == "", repr(r.json()))
+
+# 12. Indented block allows multiline and trims cut-off unclosed brackets
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            content="    total = sum(nums)\n    return total\n    broken = func("
+        ))]
+    ))))
+r = client.post("/api/complete", json={
+    "language": "python",
+    "prefix": "def solve(nums):\n",
+})
+check(
+    "block scope keeps valid multiline and trims incomplete trailing line",
+    r.json().get("completion") == "    total = sum(nums)\n    return total",
+    repr(r.json()),
+)
+check("keeps same default completion model", backend.COMPLETION_MODEL == "nvidia/nemotron-3.5-lightning-30b-a3b")
+
 print()
 failed = sum(1 for x in results if not x)
 print(f"{len(results) - failed}/{len(results)} checks passed")

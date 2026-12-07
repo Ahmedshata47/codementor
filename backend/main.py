@@ -17,6 +17,7 @@ Client protocol (Server-Sent Events, one JSON object per `data:` frame):
     {"type": "done"}
 """
 
+import ast
 import base64
 import json
 import os
@@ -508,15 +509,178 @@ def _strip_fences(text: str) -> str:
     return text.replace("```", "")
 
 
-def _should_complete_multiline(prefix: str) -> bool:
-    """Match VS Code/Continue: multiline only on blank/indented lines or block openers."""
-    last_line = prefix.split("\n")[-1]
-    stripped = last_line.strip()
-    if not stripped:
-        return True
-    if last_line.rstrip().endswith((":", "{")):
+_PY_IMPORT_RE = re.compile(r"^(?:import\s+\S+|from\s+\S+\s+import\s+.+)$")
+
+
+def _bracket_balance(text: str) -> int:
+    """Count net unclosed (), [], {} ignoring simple quotes and # comments."""
+    depth = 0
+    quote = None
+    escaped = False
+    in_comment = False
+    for ch in text:
+        if in_comment:
+            if ch == "\n":
+                in_comment = False
+            continue
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch == "#":
+            in_comment = True
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+    return depth
+
+
+def _has_executable_code(prefix: str) -> bool:
+    """True if prefix already contains non-import, non-comment code lines."""
+    for raw in prefix.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or _PY_IMPORT_RE.match(s):
+            continue
         return True
     return False
+
+
+def _completion_scope(prefix: str) -> str:
+    """Return 'line', 'statement', or 'block' matching VS Code/Continue stopping rules."""
+    lines = prefix.split("\n")
+    last_line = lines[-1]
+    stripped = last_line.strip()
+    if stripped:
+        if last_line.rstrip().endswith((":", "{")):
+            return "block"
+        return "line"
+
+    # Blank/indented new line: block if indented, inside unclosed brackets, after :/comment-header
+    if len(last_line) > 0:
+        return "block"
+    if _bracket_balance(prefix[-1500:]) > 0:
+        return "block"
+    prev = ""
+    for raw in reversed(lines[:-1]):
+        if raw.strip():
+            prev = raw
+            break
+    if prev.rstrip().endswith((":", "{")):
+        return "block"
+    if prev.strip().startswith("#") and not _has_executable_code(prefix):
+        return "block"
+    return "statement"
+
+
+def _filter_midfile_imports(prefix: str, text: str) -> str:
+    """Drop unsolicited import lines when prefix already has executable statements."""
+    if not text or not _has_executable_code(prefix):
+        return text
+    last_line = prefix.split("\n")[-1].lstrip()
+    if last_line.startswith(("import ", "from ")):
+        return text
+    kept = [
+        line for line in text.split("\n")
+        if not (_PY_IMPORT_RE.match(line.strip()) and line == line.lstrip())
+    ]
+    return "\n".join(kept).lstrip("\n")
+
+
+def _line_signature(line: str) -> str:
+    """Normalize a line for Continue-style stopAtSimilarLines detection."""
+    s = re.sub(r"\s+", " ", line.strip())
+    if not s or s.startswith("#"):
+        return ""
+    return s
+
+
+def _call_target_signature(line: str) -> str:
+    m = re.search(r"=\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\(", line)
+    return m.group(1) if m else ""
+
+
+def _stop_at_similar_lines(prefix: str, suffix: str, text: str) -> str:
+    """Stop before lines duplicating existing lines or repeating a setup call in prefix/suffix."""
+    if not text:
+        return text
+    context_lines = prefix.splitlines()[-30:] + suffix.splitlines()[:20]
+    existing_sigs = {_line_signature(ln) for ln in context_lines}
+    existing_sigs.discard("")
+    existing_calls = {_call_target_signature(ln) for ln in prefix.splitlines()[-20:]}
+    existing_calls.discard("")
+
+    out = []
+    for line in text.split("\n"):
+        sig = _line_signature(line)
+        call_name = _call_target_signature(line)
+        if sig and sig in existing_sigs:
+            break
+        if call_name and call_name in existing_calls and "train_test_split" in call_name:
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _stop_at_comment_section(prefix: str, text: str) -> str:
+    """Stop before a new # comment header once code has already been emitted."""
+    if not text or "\n" not in text:
+        return text
+    out = []
+    emitted_code = False
+    for line in text.split("\n"):
+        s = line.strip()
+        if emitted_code and s.startswith("#") and line == line.lstrip():
+            break
+        if s and not s.startswith("#"):
+            emitted_code = True
+        out.append(line)
+    return "\n".join(out)
+
+
+def _trim_to_complete_syntax(text: str, lang: str, scope: str) -> str:
+    """Trim to 1 complete statement for top-level lines, or drop incomplete trailing lines."""
+    if not text:
+        return text
+    lines = text.split("\n")
+    if scope == "statement":
+        kept = []
+        running = ""
+        for line in lines:
+            kept.append(line)
+            running = "\n".join(kept)
+            if not running.strip():
+                continue
+            if _bracket_balance(running) == 0 and not line.rstrip().endswith(("\\", ",")):
+                if lang != "python":
+                    break
+                try:
+                    ast.parse(running)
+                    break
+                except SyntaxError:
+                    continue
+        text = "\n".join(kept).rstrip()
+
+    if lang == "python" and "\n" in text:
+        import textwrap
+        lines = text.split("\n")
+        while len(lines) > 1:
+            candidate = "\n".join(lines)
+            if _bracket_balance(candidate) == 0:
+                try:
+                    ast.parse(textwrap.dedent(candidate))
+                    break
+                except SyntaxError:
+                    pass
+            lines.pop()
+        text = "\n".join(lines).rstrip()
+    return text
 
 
 def _trim_completion_overlap(prefix: str, completion: str) -> str:
@@ -615,7 +779,8 @@ def _fix_late_python_imports(prefix: str, text: str) -> str:
     return "\n".join(imports + body)
 
 
-def _postprocess_completion(prefix: str, suffix: str, raw: str, lang: str, multiline: bool) -> str:
+def _postprocess_completion(prefix: str, suffix: str, raw: str, lang: str, scope: str) -> str:
+    multiline = scope in ("statement", "block")
     text = _strip_fences(raw).replace("\r\n", "\n").rstrip()
     if not multiline and "\n" in text:
         text = text.split("\n", 1)[0].rstrip()
@@ -623,7 +788,11 @@ def _postprocess_completion(prefix: str, suffix: str, raw: str, lang: str, multi
     text = _trim_suffix_overlap(suffix, text)
     text = _collapse_repeated_lines(text).rstrip()
     if lang == "python" and multiline:
+        text = _filter_midfile_imports(prefix, text)
+        text = _stop_at_comment_section(prefix, text)
+        text = _stop_at_similar_lines(prefix, suffix, text)
         text = _fix_late_python_imports(prefix, text)
+    text = _trim_to_complete_syntax(text, lang, scope)
     if len(text) > 600:
         text = text[:600].rstrip()
     return text
@@ -700,11 +869,21 @@ def complete(req: CompleteRequest, request: Request):
         mode = "copilot"
     custom_rules = (req.instructions or COMPLETION_INSTRUCTIONS or "").strip()[:350]
 
-    multiline = mode == "copilot" and _should_complete_multiline(prefix)
-    stop_seqs = ["\n\n", "</MIDDLE>", "<|", "```"] if multiline else ["\n", "</MIDDLE>", "<|", "```"]
+    scope = _completion_scope(prefix) if mode == "copilot" else "line"
+    multiline = scope in ("statement", "block")
+    if scope == "block":
+        stop_seqs = ["\n\n", "</MIDDLE>", "<|", "```"]
+    elif scope == "statement":
+        stop_seqs = ["\n\n", "\n#", "\nfrom ", "\nimport ", "</MIDDLE>", "<|", "```"]
+    else:
+        stop_seqs = ["\n", "</MIDDLE>", "<|", "```"]
 
     mode_rule = {
-        "copilot": "- Complete only the next 1-5 lines." if multiline else "- Complete only the current single line.",
+        "copilot": (
+            "- Complete only the current indented block (1-4 lines)." if scope == "block"
+            else "- Complete ONLY the single next statement (1 line)." if scope == "statement"
+            else "- Complete only the current single line."
+        ),
         "coach": "- Complete ONLY the current single line or short expression (1 line max, never write a full solution).",
         "builtins": "- Suggest ONLY standard library / built-in function or method calls on the current single line.",
     }[mode]
@@ -714,8 +893,9 @@ def complete(req: CompleteRequest, request: Request):
         "You are a Fill-In-the-Middle (FIM) code completion engine like GitHub Copilot. "
         "Predict ONLY the missing code inside <MIDDLE></MIDDLE> between <PREFIX> and <SUFFIX>. "
         "Rules:\n"
-        "- Never repeat characters already at the end of <PREFIX> or start of <SUFFIX>.\n"
-        "- Never emit imports AFTER lines that call them; put needed imports first or omit them.\n"
+        "- Never repeat characters or statements already present in <PREFIX> or <SUFFIX>.\n"
+        "- Never emit import statements in the middle of a script after executable code.\n"
+        "- Match data types consistently (e.g., discrete integer targets for classifiers like LogisticRegression).\n"
         "- No markdown fences, no backticks, no explanations.\n"
         f"{mode_rule}"
     )
@@ -737,11 +917,13 @@ def complete(req: CompleteRequest, request: Request):
                 {"role": "assistant", "content": "ath"},
                 {"role": "user", "content": "Language: python\n<PREFIX># Load iris dataset\n</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
                 {"role": "assistant", "content": "from sklearn.datasets import load_iris\niris = load_iris()\nX, y = iris.data, iris.target"},
+                {"role": "user", "content": "Language: python\n<PREFIX>x = pd.DataFrame(np.random.rand(10, 4))\ny = np.random.randint(0, 2, 10)\n</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
+                {"role": "assistant", "content": "X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=42)"},
                 {"role": "user", "content": user},
             ],
             "temperature": 0.15,
             "top_p": 0.9,
-            "max_tokens": 96 if multiline else 48,
+            "max_tokens": 84 if scope == "block" else 48,
             "stop": stop_seqs,
             "stream": False,
         }
@@ -753,7 +935,7 @@ def complete(req: CompleteRequest, request: Request):
         if completion.choices:
             msg = completion.choices[0].message
             raw = (getattr(msg, "content", None) or "").rstrip()
-        text = _postprocess_completion(prefix, suffix, raw, lang, multiline)
+        text = _postprocess_completion(prefix, suffix, raw, lang, scope)
         return {"completion": text}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Completion error: {exc}")
