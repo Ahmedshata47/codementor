@@ -2056,11 +2056,16 @@ function runPractice() {
 }
 
 // ── Python Notebook Mode ──────────────────────────────────────────────────
-function autoResizeCell(el) {
+function autoResizeCell(el, minHeightPx = 0) {
   if (!el) return;
   const min = window.matchMedia && window.matchMedia("(max-width: 560px)").matches ? 48 : 56;
   el.style.height = "auto";
-  el.style.height = Math.max(min, el.scrollHeight) + "px";
+  const baseH = Math.max(min, el.scrollHeight, minHeightPx);
+  el.style.height = baseH + "px";
+  const hScroll = el.offsetHeight - el.clientHeight;
+  if (hScroll > 0) {
+    el.style.height = (baseH + hScroll) + "px";
+  }
 }
 
 function updateNotebookCellOutput(cell) {
@@ -3436,8 +3441,8 @@ function updateSuggestFooter() {
   if (!foot) return;
   const hasGhost = Boolean(ghostText && ghostInput === activeSuggestInput);
   foot.textContent = hasGhost
-    ? "Enter to insert • Tab for AI completion • ↑↓ navigate • Esc close"
-    : "Tab or Enter to insert • ↑↓ to navigate • Esc to close";
+    ? "Tab to insert • Enter for AI completion • ↑↓ navigate • Esc close"
+    : "Tab to insert • ↑↓ to navigate • Esc to close";
 }
 
 function refreshSuggestSelection() {
@@ -3551,13 +3556,7 @@ function handleSuggestKeydown(e, target) {
     refreshSuggestSelection();
     return true;
   }
-  const hasGhost = Boolean(ghostText && ghostInput === target);
-  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-    e.preventDefault();
-    acceptSuggest(suggestIndex);
-    return true;
-  }
-  if (e.key === "Tab" && !hasGhost && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     acceptSuggest(suggestIndex);
     return true;
@@ -3654,12 +3653,10 @@ function renderGhost(target, caret, completion) {
   updateSuggestFooter();
 
   if (target !== practiceCode) {
-    const lineH = parseFloat(getComputedStyle(target).lineHeight) || 26;
-    const extraLines = (completion.match(/\n/g) || []).length;
-    if (extraLines > 0) {
-      target.style.height = "auto";
-      target.style.height = Math.max(76, target.scrollHeight + extraLines * lineH) + "px";
-    }
+    const cs = getComputedStyle(target);
+    const padV = (parseFloat(cs.paddingTop) || 12) + (parseFloat(cs.paddingBottom) || 12);
+    const ghostH = (practiceGhostInner ? practiceGhostInner.offsetHeight : 0) + padV;
+    autoResizeCell(target, Math.ceil(ghostH));
   }
 }
 
@@ -3793,7 +3790,7 @@ function scheduleGhost(target) {
 
 function handleGhostKeydown(e, target) {
   if (!ghostText || ghostInput !== target) return false;
-  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     acceptGhost(target);
     return true;
