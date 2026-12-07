@@ -140,6 +140,26 @@
             <span class="hints-dot" aria-hidden="true"></span>
             Built-in hints: On
           </button>
+          <div class="practice-rules-wrap">
+            <button id="practiceRulesBtn" class="ghost practice-rules-btn" type="button" aria-expanded="false" title="Instruct how AI inline completions behave">
+              AI rules
+            </button>
+            <div id="practiceRulesPanel" class="practice-rules-panel hidden" role="dialog" aria-label="AI completion behavior">
+              <label class="rules-label" for="ghostModeSelect">Completion style</label>
+              <select id="ghostModeSelect" class="rules-select">
+                <option value="copilot">Copilot (multi-line)</option>
+                <option value="coach">Coach (1 line only)</option>
+                <option value="builtins">Built-ins only</option>
+              </select>
+              <label class="rules-label" for="ghostInstructionsInput">Custom instruction</label>
+              <textarea id="ghostInstructionsInput" class="rules-input" rows="2" maxlength="350"
+                placeholder="e.g. Keep code short, always import at top, prefer built-ins…"></textarea>
+              <div class="rules-foot">
+                <span class="rules-hint">Applies to next inline completion</span>
+                <button id="ghostRulesReset" class="ghost rules-reset" type="button">Reset</button>
+              </div>
+            </div>
+          </div>
           <button id="practiceGitHub" class="ghost practice-gh-btn" type="button">
             <svg class="gh-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38l-.01-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.62 7.62 0 0 1 4.01 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
             Connect GitHub
@@ -173,6 +193,7 @@
           </div>
           <div class="pane-surface pane-surface-output">
             <div class="practice-output-scroll">
+              <pre id="practicePkgLog" class="practice-pkglog hidden" aria-live="polite"></pre>
               <pre id="practiceOutput" class="practice-output" aria-live="polite"></pre>
               <div id="practicePlots" class="practice-plots hidden" aria-live="polite"></div>
             </div>

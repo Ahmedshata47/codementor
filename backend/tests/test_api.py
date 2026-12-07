@@ -166,6 +166,29 @@ check(
     repr(r.json()),
 )
 
+# 9. Custom mode & instructions adjust system prompt + single-line constraint
+rules_captured = {}
+
+
+def fake_rules(**kwargs):
+    rules_captured.update(kwargs)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="len(x)\nprint('line2')"))]
+    )
+
+
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=fake_rules)))
+r = client.post("/api/complete", json={
+    "language": "python",
+    "prefix": "# count items\n",
+    "mode": "coach",
+    "instructions": "Only hint built-ins.",
+})
+sys_msg = rules_captured.get("messages", [{}])[0].get("content", "")
+check("custom instructions included in system prompt", "Only hint built-ins." in sys_msg)
+check("coach mode enforces single-line stop & truncation", "\n" in rules_captured.get("stop", []) and r.json().get("completion") == "len(x)")
+
 print()
 failed = sum(1 for x in results if not x)
 print(f"{len(results) - failed}/{len(results)} checks passed")

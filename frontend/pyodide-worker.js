@@ -124,52 +124,95 @@ if "matplotlib" in sys.modules or importlib.util.find_spec("matplotlib") is not 
   } catch (_) {}
 }
 
+async function getMissingImports(pyodide, code) {
+  try {
+    const result = await pyodide.runPythonAsync(missingImportsScript(code));
+    const list = result && result.toJs ? result.toJs() : [];
+    if (result && result.destroy) result.destroy();
+    return Array.from(list || []);
+  } catch (_) {
+    return [];
+  }
+}
+
 async function loadImportedPackages(pyodide, code, id) {
   if (!/\b(?:import|from)\s+/.test(code)) return;
 
   self.postMessage({ id, type: "status", message: "Checking imports…" });
+  const initialMissing = await getMissingImports(pyodide, code);
+  let emittedHeader = false;
+  const emitPkg = (line) => {
+    if (!emittedHeader && initialMissing.length) {
+      emittedHeader = true;
+      self.postMessage({
+        id,
+        type: "pkglog",
+        text:
+          "PS> pip install " + initialMissing.join(" ") + "\n" +
+          "Collecting " + initialMissing.join(", ") + "...\n",
+      });
+    }
+    self.postMessage({ id, type: "pkglog", text: line });
+  };
+
   try {
-    await pyodide.loadPackagesFromImports(code);
-  } catch (err) {
-    self.postMessage({
-      id,
-      type: "stderr",
-      text:
-        "Package download failed: " +
-        (err && err.message ? err.message : String(err)) +
-        "\n",
+    await pyodide.loadPackagesFromImports(code, {
+      messageCallback: (msg) => {
+        const text = String(msg || "").trim();
+        if (!text) return;
+        if (/^Loading\s+/i.test(text)) {
+          const rest = text.replace(/^Loading\s+/i, "");
+          emitPkg("  Downloading " + rest + " (Pyodide)...\n");
+          self.postMessage({ id, type: "status", message: "Downloading " + rest + "…" });
+        } else if (/^Loaded\s+/i.test(text)) {
+          const rest = text.replace(/^Loaded\s+/i, "");
+          emitPkg("  Successfully installed " + rest + "\n");
+        } else {
+          emitPkg("  " + text + "\n");
+        }
+      },
+      errorCallback: (err) => {
+        const text = String(err || "").trim();
+        if (text) emitPkg("  WARNING: " + text + "\n");
+      },
     });
+  } catch (err) {
+    const msg = "Package download failed: " + (err && err.message ? err.message : String(err)) + "\n";
+    emitPkg("  ERROR: " + msg);
+    self.postMessage({ id, type: "stderr", text: msg });
   }
 
-  let missing = [];
-  try {
-    const result = await pyodide.runPythonAsync(missingImportsScript(code));
-    missing = result && result.toJs ? result.toJs() : [];
-    if (result && result.destroy) result.destroy();
-  } catch (_) {
-    missing = [];
+  const missing = await getMissingImports(pyodide, code);
+  if (!missing.length) {
+    if (emittedHeader) emitPkg("All packages ready.\n");
+    return;
   }
-  if (!missing.length) return;
 
   try {
-    await pyodide.loadPackage("micropip");
+    emitPkg("  Bootstrapping micropip for PyPI packages...\n");
+    await pyodide.loadPackage("micropip", {
+      messageCallback: (msg) => {
+        const text = String(msg || "").trim();
+        if (text) emitPkg("  " + text + "\n");
+      },
+    });
     const micropip = pyodide.pyimport("micropip");
     for (const name of missing) {
       self.postMessage({ id, type: "status", message: "Installing " + name + "…" });
+      emitPkg("  Downloading " + name + " from PyPI...\n");
       try {
         await micropip.install(name);
-      } catch (_) {}
+        emitPkg("  Successfully installed " + name + "\n");
+      } catch (pkgErr) {
+        emitPkg("  ERROR: Could not install " + name + " (" + (pkgErr && pkgErr.message ? pkgErr.message : pkgErr) + ")\n");
+      }
     }
     if (micropip.destroy) micropip.destroy();
+    if (emittedHeader) emitPkg("All packages ready.\n");
   } catch (err) {
-    self.postMessage({
-      id,
-      type: "stderr",
-      text:
-        "Could not install packages: " +
-        (err && err.message ? err.message : String(err)) +
-        "\n",
-    });
+    const msg = "Could not install packages: " + (err && err.message ? err.message : String(err)) + "\n";
+    emitPkg("  ERROR: " + msg);
+    self.postMessage({ id, type: "stderr", text: msg });
   }
 }
 

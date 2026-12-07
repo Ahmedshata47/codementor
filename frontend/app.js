@@ -17,6 +17,8 @@ const GH_REPO_KEY = "codementor_gh_repo";
 const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
 const PRACTICE_HINTS_KEY = "codementor_practice_hints";
+const GHOST_MODE_KEY = "codementor_ghost_mode";
+const GHOST_RULES_KEY = "codementor_ghost_rules";
 const PYTHON_MODE_KEY = "codementor_python_mode";
 const NB_DRAFT_KEY = "codementor_nb_draft_v1";
 const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
@@ -207,6 +209,7 @@ const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
 const practiceCode = document.getElementById("practiceCode");
+const practicePkgLog = document.getElementById("practicePkgLog");
 const practiceOutput = document.getElementById("practiceOutput");
 const practicePlots = document.getElementById("practicePlots");
 const practiceState = document.getElementById("practiceState");
@@ -233,6 +236,11 @@ const notebookCellsEl = document.getElementById("notebookCells");
 const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
 const practiceHintsToggle = document.getElementById("practiceHintsToggle");
+const practiceRulesBtn = document.getElementById("practiceRulesBtn");
+const practiceRulesPanel = document.getElementById("practiceRulesPanel");
+const ghostModeSelect = document.getElementById("ghostModeSelect");
+const ghostInstructionsInput = document.getElementById("ghostInstructionsInput");
+const ghostRulesReset = document.getElementById("ghostRulesReset");
 const practiceSuggest = document.getElementById("practiceSuggest");
 const practiceGhost = document.getElementById("practiceGhost");
 const practiceGhostInner = document.getElementById("practiceGhostInner");
@@ -704,6 +712,10 @@ function closeSidebar() {
 }
 
 function clearPracticeOutput(text = "") {
+  if (practicePkgLog) {
+    practicePkgLog.textContent = "";
+    practicePkgLog.classList.add("hidden");
+  }
   practiceOutput.textContent = text;
   practiceOutput.classList.remove("has-error", "hidden");
   if (practicePlots) {
@@ -712,6 +724,14 @@ function clearPracticeOutput(text = "") {
   }
   const scrollWrap = practiceOutput.parentElement;
   if (scrollWrap) scrollWrap.scrollTop = 0;
+}
+
+function writePracticePkgLog(text) {
+  if (!practicePkgLog || !text) return;
+  practicePkgLog.classList.remove("hidden");
+  practicePkgLog.textContent += text;
+  const scrollWrap = practiceOutput.parentElement;
+  if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
 }
 
 function writePracticeOutput(text, kind) {
@@ -845,6 +865,9 @@ function handlePracticeMessage(msg) {
       setPracticeState(msg.message, "busy");
     } else if (msg.type === "running") {
       setPracticeState("Running cell…", "busy");
+    } else if (msg.type === "pkglog" && cell) {
+      cell.pkgLog = (cell.pkgLog || "") + msg.text;
+      updateNotebookCellOutput(cell);
     } else if (msg.type === "stdout" && cell) {
       cell.text += msg.text;
       updateNotebookCellOutput(cell);
@@ -896,6 +919,8 @@ function handlePracticeMessage(msg) {
     setPracticeState(msg.message, "busy");
   } else if (msg.type === "running") {
     setPracticeState("Running…", "busy");
+  } else if (msg.type === "pkglog") {
+    writePracticePkgLog(msg.text);
   } else if (msg.type === "stdout") {
     writePracticeOutput(msg.text, "out");
   } else if (msg.type === "stderr") {
@@ -908,7 +933,8 @@ function handlePracticeMessage(msg) {
     answerPracticePrompt(msg.text);
   } else if (msg.type === "done") {
     pythonRuntimeInitialized = true;
-    if (!practiceOutput.textContent && (!practicePlots || !practicePlots.children.length)) {
+    const hasPkgLog = Boolean(practicePkgLog && practicePkgLog.textContent);
+    if (!practiceOutput.textContent && !hasPkgLog && (!practicePlots || !practicePlots.children.length)) {
       writePracticeOutput("(no output)\n", "out");
     }
     setPracticeState("Done", "ok");
@@ -2042,14 +2068,20 @@ function updateNotebookCellOutput(cell) {
   const cellEl = notebookCellsEl.querySelector(`[data-cell-id="${cell.id}"]`);
   if (!cellEl) return;
   const outWrap = cellEl.querySelector(".nb-cell-out");
+  const pkgEl = cellEl.querySelector(".nb-cell-pkglog");
   const textEl = cellEl.querySelector(".nb-cell-text");
   const plotsEl = cellEl.querySelector(".nb-cell-plots");
   const outPrompt = cellEl.querySelector(".nb-prompt-out");
   if (!outWrap || !textEl || !plotsEl) return;
 
+  const hasPkg = Boolean(cell.pkgLog);
   const hasText = Boolean(cell.text);
   const hasPlots = Boolean(cell.images && cell.images.length);
-  const hasOut = hasText || hasPlots;
+  const hasOut = hasPkg || hasText || hasPlots;
+  if (pkgEl) {
+    pkgEl.textContent = cell.pkgLog || "";
+    pkgEl.classList.toggle("hidden", !hasPkg);
+  }
   textEl.textContent = cell.text || "";
   textEl.classList.toggle("has-error", Boolean(cell.isError));
   textEl.classList.toggle("hidden", !hasText);
@@ -2098,6 +2130,7 @@ function deleteNotebookCell(cellId) {
 function clearNotebookOutputs() {
   nbCells.forEach((c) => {
     c.exec = null;
+    c.pkgLog = "";
     c.text = "";
     c.isError = false;
     c.images = [];
@@ -2153,6 +2186,7 @@ function runNotebookCell(cellId, clearQueue = true) {
     return;
   }
 
+  cell.pkgLog = "";
   cell.text = "";
   cell.isError = false;
   cell.images = [];
@@ -2302,11 +2336,13 @@ function renderNotebookCells(focusCellId = null) {
     outPrompt.textContent = "";
     const outMain = document.createElement("div");
     outMain.className = "nb-out-main";
+    const pkgEl = document.createElement("pre");
+    pkgEl.className = "nb-cell-pkglog hidden";
     const textEl = document.createElement("pre");
     textEl.className = "nb-cell-text";
     const plotsEl = document.createElement("div");
     plotsEl.className = "nb-cell-plots";
-    outMain.append(textEl, plotsEl);
+    outMain.append(pkgEl, textEl, plotsEl);
     outRow.append(outPrompt, outMain);
     outWrap.append(outRow);
 
@@ -3705,7 +3741,9 @@ function scheduleGhost(target) {
   const suffix = snapshot.slice(caret, caret + 1200);
   const cellCode = target === practiceCode ? "" : snapshot;
   const lang = practiceLang;
-  const cacheKey = `${lang}|${fullPrefix.slice(-600)}|${suffix.slice(0, 200)}`;
+  const mode = ghostMode;
+  const instructions = ghostInstructions;
+  const cacheKey = `${lang}|${mode}|${instructions}|${fullPrefix.slice(-600)}|${suffix.slice(0, 200)}`;
   const cached = ghostCacheGet(cacheKey);
   if (cached !== null) {
     if (cached) renderGhost(target, caret, cached);
@@ -3731,6 +3769,8 @@ function scheduleGhost(target) {
           prefix: fullPrefix,
           suffix,
           cell_code: cellCode,
+          mode,
+          instructions,
         }),
       });
       if (!res.ok) return;
@@ -3821,6 +3861,80 @@ if (nbRunAllBtn) nbRunAllBtn.onclick = runAllNotebookCells;
 if (nbRestartBtn) nbRestartBtn.onclick = () => restartNotebookKernel(false);
 if (nbClearOutputsBtn) nbClearOutputsBtn.onclick = clearNotebookOutputs;
 if (nbStopBtn) nbStopBtn.onclick = () => stopPractice(true);
+let ghostMode = (() => {
+  try {
+    const v = localStorage.getItem(GHOST_MODE_KEY);
+    return v === "coach" || v === "builtins" ? v : "copilot";
+  } catch (_) {
+    return "copilot";
+  }
+})();
+let ghostInstructions = (() => {
+  try { return localStorage.getItem(GHOST_RULES_KEY) || ""; } catch (_) { return ""; }
+})();
+
+function syncGhostRulesUi() {
+  if (ghostModeSelect) ghostModeSelect.value = ghostMode;
+  if (ghostInstructionsInput) ghostInstructionsInput.value = ghostInstructions;
+  if (practiceRulesBtn) {
+    const customized = ghostMode !== "copilot" || Boolean(ghostInstructions.trim());
+    practiceRulesBtn.textContent = customized ? "AI rules •" : "AI rules";
+  }
+}
+
+function setGhostRulesOpen(open) {
+  if (!practiceRulesPanel || !practiceRulesBtn) return;
+  practiceRulesPanel.classList.toggle("hidden", !open);
+  practiceRulesBtn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+if (practiceRulesBtn && practiceRulesPanel) {
+  practiceRulesBtn.onclick = (e) => {
+    e.stopPropagation();
+    setGhostRulesOpen(practiceRulesPanel.classList.contains("hidden"));
+  };
+  document.addEventListener("click", (e) => {
+    if (
+      !practiceRulesPanel.classList.contains("hidden") &&
+      !practiceRulesPanel.contains(e.target) &&
+      e.target !== practiceRulesBtn
+    ) {
+      setGhostRulesOpen(false);
+    }
+  });
+}
+if (ghostModeSelect) {
+  ghostModeSelect.onchange = () => {
+    ghostMode = ghostModeSelect.value || "copilot";
+    try { localStorage.setItem(GHOST_MODE_KEY, ghostMode); } catch (_) {}
+    ghostCache.clear();
+    clearGhost();
+    syncGhostRulesUi();
+  };
+}
+if (ghostInstructionsInput) {
+  ghostInstructionsInput.addEventListener("input", () => {
+    ghostInstructions = ghostInstructionsInput.value.slice(0, 350);
+    try { localStorage.setItem(GHOST_RULES_KEY, ghostInstructions); } catch (_) {}
+    ghostCache.clear();
+    clearGhost();
+    syncGhostRulesUi();
+  });
+}
+if (ghostRulesReset) {
+  ghostRulesReset.onclick = () => {
+    ghostMode = "copilot";
+    ghostInstructions = "";
+    try {
+      localStorage.removeItem(GHOST_MODE_KEY);
+      localStorage.removeItem(GHOST_RULES_KEY);
+    } catch (_) {}
+    ghostCache.clear();
+    clearGhost();
+    syncGhostRulesUi();
+  };
+}
+
 if (practiceHintsToggle) {
   practiceHintsToggle.onclick = () => {
     practiceHintsEnabled = !practiceHintsEnabled;
@@ -3839,6 +3953,7 @@ practiceDialog.addEventListener("cancel", (e) => {
 practiceDialog.addEventListener("close", () => {
   hideSuggest();
   clearGhost();
+  setGhostRulesOpen(false);
   stopPractice(practiceBusy);
 });
 document.addEventListener("keydown", (e) => {
@@ -3857,6 +3972,7 @@ function restore() {
 
 applyPracticeLangChrome(practiceLang);
 syncHintsToggle();
+syncGhostRulesUi();
 restore();
 initAuth();
 handleAuthReturn();

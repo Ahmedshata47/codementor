@@ -941,6 +941,36 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   background: var(--accent-2);
   box-shadow: 0 0 0 3px rgba(255, 163, 0, 0.16);
 }
+.practice-rules-wrap { position: relative; }
+.practice-rules-btn { font-size: 0.74rem; color: #9fd3ff; }
+.practice-rules-panel {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
+  width: min(310px, 86vw); padding: 12px; border-radius: 12px;
+  border: 1px solid rgba(26, 143, 212, 0.35);
+  background: #0b192c;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.practice-rules-panel.hidden { display: none; }
+.rules-label {
+  font-size: 0.69rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.04em; color: #97a9c0;
+}
+.rules-select,
+.rules-input {
+  width: 100%; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid rgba(140, 180, 255, 0.2);
+  background: #060d18; color: #eef4fb;
+  font-family: inherit; font-size: 0.78rem; outline: none;
+}
+.rules-select:focus,
+.rules-input:focus { border-color: rgba(26, 143, 212, 0.55); }
+.rules-input { resize: vertical; min-height: 54px; line-height: 1.4; }
+.rules-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px;
+}
+.rules-hint { font-size: 0.68rem; color: #6f86a3; }
+.rules-reset { font-size: 0.7rem; padding: 4px 9px; }
 .gh-icon { flex: 0 0 auto; opacity: .9; }
 .practice-langs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(0,0,0,0.22); border: 1px solid rgba(140,180,255,0.1); }
 .practice-lang {
@@ -1069,6 +1099,18 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
   display: flex; flex-direction: column;
 }
+.practice-pkglog,
+.nb-cell-pkglog {
+  margin: 0; padding: 11px 16px;
+  background: #030914; color: #7dd3fc;
+  border-left: 3px solid #1a8fd4;
+  border-bottom: 1px solid rgba(140, 180, 255, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.practice-pkglog.hidden,
+.nb-cell-pkglog.hidden { display: none; }
+.nb-cell-pkglog { border-radius: 6px; border-bottom: 1px solid rgba(140, 180, 255, 0.12); }
 .practice-output {
   flex: 0 0 auto; margin: 0; padding: 16px 18px; border: 0; border-radius: 0; background: transparent;
   color: #b9d7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86rem;

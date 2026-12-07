@@ -38,6 +38,7 @@ from guard import CodeFenceFilter
 # ── Configuration (all overridable via environment variables) ────────────
 MODEL = os.getenv("MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 COMPLETION_MODEL = os.getenv("COMPLETION_MODEL", "").strip() or MODEL
+COMPLETION_INSTRUCTIONS = os.getenv("COMPLETION_INSTRUCTIONS", "").strip()
 TEMPERATURE = float(os.getenv("TEMPERATURE", "1"))
 TOP_P = float(os.getenv("TOP_P", "0.95"))
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "16384"))
@@ -472,6 +473,8 @@ class CompleteRequest(BaseModel):
     prefix: str
     suffix: str = ""
     cell_code: str = ""
+    mode: str = "copilot"
+    instructions: str = ""
 
 
 @app.get("/")
@@ -692,8 +695,19 @@ def complete(req: CompleteRequest, request: Request):
     if not prefix.strip():
         return {"completion": ""}
 
-    multiline = _should_complete_multiline(prefix)
+    mode = (req.mode or "copilot").strip().lower()
+    if mode not in {"copilot", "coach", "builtins"}:
+        mode = "copilot"
+    custom_rules = (req.instructions or COMPLETION_INSTRUCTIONS or "").strip()[:350]
+
+    multiline = mode == "copilot" and _should_complete_multiline(prefix)
     stop_seqs = ["\n\n", "</MIDDLE>", "<|", "```"] if multiline else ["\n", "</MIDDLE>", "<|", "```"]
+
+    mode_rule = {
+        "copilot": "- Complete only the next 1-5 lines." if multiline else "- Complete only the current single line.",
+        "coach": "- Complete ONLY the current single line or short expression (1 line max, never write a full solution).",
+        "builtins": "- Suggest ONLY standard library / built-in function or method calls on the current single line.",
+    }[mode]
 
     client = get_client()
     system = (
@@ -703,8 +717,10 @@ def complete(req: CompleteRequest, request: Request):
         "- Never repeat characters already at the end of <PREFIX> or start of <SUFFIX>.\n"
         "- Never emit imports AFTER lines that call them; put needed imports first or omit them.\n"
         "- No markdown fences, no backticks, no explanations.\n"
-        + ("- Complete only the next 1-5 lines." if multiline else "- Complete only the current single line.")
+        f"{mode_rule}"
     )
+    if custom_rules:
+        system += f"\n- Additional user instruction: {custom_rules}"
     user = (
         f"Language: {lang}\n"
         f"<PREFIX>{prefix}</PREFIX>\n"
@@ -713,9 +729,9 @@ def complete(req: CompleteRequest, request: Request):
     )
 
     try:
-        completion = client.chat.completions.create(
-            model=COMPLETION_MODEL,
-            messages=[
+        kwargs = {
+            "model": COMPLETION_MODEL,
+            "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": "Language: python\n<PREFIX>import m</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
                 {"role": "assistant", "content": "ath"},
@@ -723,13 +739,16 @@ def complete(req: CompleteRequest, request: Request):
                 {"role": "assistant", "content": "from sklearn.datasets import load_iris\niris = load_iris()\nX, y = iris.data, iris.target"},
                 {"role": "user", "content": user},
             ],
-            temperature=0.15,
-            top_p=0.9,
-            max_tokens=96 if multiline else 64,
-            stop=stop_seqs,
-            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-            stream=False,
-        )
+            "temperature": 0.15,
+            "top_p": 0.9,
+            "max_tokens": 96 if multiline else 48,
+            "stop": stop_seqs,
+            "stream": False,
+        }
+        low_model = COMPLETION_MODEL.lower()
+        if "nemotron" in low_model or "qwen3" in low_model:
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        completion = client.chat.completions.create(**kwargs)
         raw = ""
         if completion.choices:
             msg = completion.choices[0].message
