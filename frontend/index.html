@@ -187,6 +187,7 @@
             <button id="nbRunAll" class="ghost nb-btn" type="button">&#9654; Run all</button>
             <button id="nbRestart" class="ghost nb-btn" type="button">Restart kernel</button>
             <button id="nbClearOutputs" class="ghost nb-btn" type="button">Clear outputs</button>
+            <button id="nbStop" class="ghost nb-btn practice-stop hidden" type="button">Stop</button>
           </div>
           <span id="notebookState" class="practice-state" role="status" aria-live="polite">Ready</span>
         </div>
@@ -194,7 +195,7 @@
         <div id="notebookCells" class="notebook-cells"></div>
       </div>
 
-      <div class="practice-foot">
+      <div id="practiceFoot" class="practice-foot">
         <p id="practiceNote" class="practice-note"><span class="note-dot" aria-hidden="true"></span>Python practice environment</p>
         <div class="practice-buttons">
           <button id="practiceReset" class="ghost" type="button">Reset</button>

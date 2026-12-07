@@ -213,7 +213,7 @@ const practiceState = document.getElementById("practiceState");
 const practiceRun = document.getElementById("practiceRun");
 const practiceReset = document.getElementById("practiceReset");
 const practiceStop = document.getElementById("practiceStop");
-const practiceIntro = document.getElementById("practiceIntro");
+const practiceFoot = document.getElementById("practiceFoot");
 const practiceNote = document.getElementById("practiceNote");
 const practiceOutputLabel = document.getElementById("practiceOutputLabel");
 const practicePreview = document.getElementById("practicePreview");
@@ -226,6 +226,7 @@ const nbAddCellBtn = document.getElementById("nbAddCell");
 const nbRunAllBtn = document.getElementById("nbRunAll");
 const nbRestartBtn = document.getElementById("nbRestart");
 const nbClearOutputsBtn = document.getElementById("nbClearOutputs");
+const nbStopBtn = document.getElementById("nbStop");
 const notebookState = document.getElementById("notebookState");
 const notebookNotice = document.getElementById("notebookNotice");
 const notebookCellsEl = document.getElementById("notebookCells");
@@ -740,8 +741,10 @@ function setPracticeState(text, tone) {
 
 function setPracticeBusy(on) {
   practiceBusy = on;
-  practiceRun.disabled = on;
-  practiceStop.classList.toggle("hidden", !on);
+  const isNb = practiceLang === "python" && pythonMode === "notebook";
+  if (practiceRun) practiceRun.disabled = on;
+  if (practiceStop) practiceStop.classList.toggle("hidden", !on || isNb);
+  if (nbStopBtn) nbStopBtn.classList.toggle("hidden", !on || !isNb);
   practiceCode.readOnly = on;
   if (nbRunAllBtn) nbRunAllBtn.disabled = on;
   if (nbRestartBtn) nbRestartBtn.disabled = on;
@@ -986,17 +989,20 @@ function applyPythonModeChrome() {
   });
   if (practiceBody) practiceBody.classList.toggle("hidden", isNb);
   if (practiceNotebook) practiceNotebook.classList.toggle("hidden", !isNb);
+  if (practiceFoot) practiceFoot.classList.toggle("hidden", isNb);
   if (practiceRun) {
     practiceRun.innerHTML = "";
     const icon = document.createElement("span");
     icon.className = "run-icon";
     icon.setAttribute("aria-hidden", "true");
     icon.innerHTML = "&#9654;";
-    practiceRun.append(icon, document.createTextNode(isNb ? " Run all" : " Run code"));
+    practiceRun.append(icon, document.createTextNode(" Run code"));
   }
   if (practiceNote) {
-    practiceNote.textContent = isNb ? "Python notebook (shared cell state)" : PRACTICE_NOTES[practiceLang];
+    practiceNote.textContent = PRACTICE_NOTES[practiceLang];
   }
+  if (nbStopBtn) nbStopBtn.classList.toggle("hidden", !practiceBusy || !isNb);
+  if (practiceStop) practiceStop.classList.toggle("hidden", !practiceBusy || isNb);
 }
 
 function setPythonMode(mode) {
@@ -1994,7 +2000,7 @@ function runPractice() {
 function autoResizeCell(el) {
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = Math.max(120, el.scrollHeight) + "px";
+  el.style.height = Math.max(180, el.scrollHeight) + "px";
 }
 
 function updateNotebookCellOutput(cell) {
@@ -3388,6 +3394,7 @@ if (nbAddCellBtn) nbAddCellBtn.onclick = () => addNotebookCell(null, "", true);
 if (nbRunAllBtn) nbRunAllBtn.onclick = runAllNotebookCells;
 if (nbRestartBtn) nbRestartBtn.onclick = () => restartNotebookKernel(false);
 if (nbClearOutputsBtn) nbClearOutputsBtn.onclick = clearNotebookOutputs;
+if (nbStopBtn) nbStopBtn.onclick = () => stopPractice(true);
 if (practiceHintsToggle) {
   practiceHintsToggle.onclick = () => {
     practiceHintsEnabled = !practiceHintsEnabled;
