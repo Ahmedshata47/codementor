@@ -810,6 +810,29 @@ function handlePracticeMessage(msg) {
     setPracticeState("Kernel restarted", "ok");
     return;
   }
+  if (msg.type === "complete") {
+    pythonRuntimeInitialized = true;
+    const worker = practiceWorker;
+    if (worker && worker.__codementorSuggestReq === msg.id) {
+      suggestDynamicItems = Array.isArray(msg.items) ? msg.items : [];
+      suggestDynamicKey = worker.__codementorSuggestKey || "";
+      const target = worker.__codementorSuggestTarget || activeSuggestInput || practiceCode;
+      if (practiceLang === "python" && practiceHintsEnabled && target && !target.readOnly && target.selectionStart === target.selectionEnd) {
+        const fullBefore = getCodeContextBeforeCaret(target, target.selectionStart);
+        const ctx = resolveCompletionContext(fullBefore, fullBefore.length, "python");
+        const currentKey = `${ctx.mode}|${ctx.expr || ""}|${ctx.prefix || ""}|${target === practiceCode ? "code" : "nb"}`;
+        if (currentKey === suggestDynamicKey) {
+          const staticItems = filterCompletionItems(ctx.pool, ctx.prefix, ctx.allowEmpty || String(ctx.prefix||"").length > 0);
+          const items = mergeSuggestItems(staticItems, suggestDynamicItems);
+          if (items.length) {
+            suggestIndex = 0;
+            renderSuggest(items, ctx.prefix.length, target);
+          }
+        }
+      }
+    }
+    return;
+  }
   if (msg.id !== practiceRunId) return;
 
   if (nbRunningCellId) {
@@ -831,6 +854,7 @@ function handlePracticeMessage(msg) {
     } else if (msg.type === "prompt") {
       answerPracticePrompt(msg.text);
     } else if (msg.type === "done" || msg.type === "exited" || msg.type === "error") {
+      pythonRuntimeInitialized = true;
       if (msg.type === "error" && cell) {
         cell.text += String(msg.message || "Python failed.") + "\n";
         cell.isError = true;
@@ -879,6 +903,7 @@ function handlePracticeMessage(msg) {
   } else if (msg.type === "prompt") {
     answerPracticePrompt(msg.text);
   } else if (msg.type === "done") {
+    pythonRuntimeInitialized = true;
     if (!practiceOutput.textContent && (!practicePlots || !practicePlots.children.length)) {
       writePracticeOutput("(no output)\n", "out");
     }
@@ -886,10 +911,12 @@ function handlePracticeMessage(msg) {
     setPracticeBusy(false);
     practiceCode.focus();
   } else if (msg.type === "exited") {
+    pythonRuntimeInitialized = true;
     setPracticeState("Exited");
     setPracticeBusy(false);
     practiceCode.focus();
   } else if (msg.type === "error") {
+    pythonRuntimeInitialized = true;
     writePracticeOutput(String(msg.message || "Python failed.") + "\n", "error");
     setPracticeState("Error", "error");
     setPracticeBusy(false);
@@ -2968,6 +2995,10 @@ let suggestItems = [];
 let suggestIndex = 0;
 let suggestPrefixLen = 0;
 let suggestMirror = null;
+let suggestRequestId = 0;
+let suggestDynamicItems = [];
+let suggestDynamicKey = "";
+let suggestTimer = null;
 
 function syncHintsToggle() {
   if (!practiceHintsToggle) return;
@@ -3029,6 +3060,28 @@ function inferCodeSymbols(code, lang) {
     if (lang === "python") {
       const defM = line.match(/^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
       if (defM) defs.set(defM[1], fn(defM[1], `${defM[1]}()`, "Function defined in your code.", "def"));
+      const classM = line.match(/^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*[:(]/);
+      if (classM) defs.set(classM[1], fn(classM[1], `${classM[1]}()`, "Class defined in your code.", "class"));
+      const importM = line.match(/^import\s+(.+)$/);
+      if (importM) {
+        importM[1].split(",").forEach((part) => {
+          const m = part.trim().match(/^([A-Za-z_][A-Za-z0-9_.]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?$/);
+          if (!m) return;
+          const mod = m[1];
+          const alias = m[2] || mod.split(".")[0];
+          defs.set(alias, prop(alias, alias, `Imported module ${mod}.`, "module"));
+          vars[alias] = "__module__";
+        });
+      }
+      const fromM = line.match(/^from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$/);
+      if (fromM && fromM[2].trim() !== "*") {
+        fromM[2].split(",").forEach((part) => {
+          const m = part.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?$/);
+          if (!m) return;
+          const name = m[2] || m[1];
+          defs.set(name, prop(name, name, `Imported from ${fromM[1]}.`, "import"));
+        });
+      }
       const annM = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(list|dict|set|str|tuple)\b/i);
       if (annM) {
         const t = annM[2].toLowerCase();
@@ -3042,6 +3095,8 @@ function inferCodeSymbols(code, lang) {
         if (inferred) vars[name] = inferred;
         defs.set(name, prop(name, inferred ? `${name}: ${inferred}` : name, inferred ? `Local ${inferred} variable.` : "Variable defined in your code.", inferred || "var"));
       }
+      const forM = line.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+):?$/);
+      if (forM) defs.set(forM[1], prop(forM[1], forM[1], "Loop variable.", "var"));
     } else if (lang === "dart" || lang === "flutter") {
       const typedM = line.match(/^(?:final\s+|const\s+)?(List|Map|Set|String)\b(?:<[^>]+>)?\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|;)/);
       if (typedM) {
@@ -3093,6 +3148,7 @@ function resolveCompletionContext(text, caret, lang) {
       const statics = STATIC_MEMBERS[lang] || {};
       const byType = TYPE_METHODS[lang] || {};
       let pool = null;
+      let expr = "";
 
       // Identifier receiver: math., l., Console.
       const idM = beforeDot.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
@@ -3100,39 +3156,94 @@ function resolveCompletionContext(text, caret, lang) {
         const recv = idM[1];
         if (statics[recv]) pool = statics[recv];
         else if (vars[recv] && byType[vars[recv]]) pool = byType[vars[recv]];
-        else pool = allTypeMethods(lang);
+        else {
+          pool = allTypeMethods(lang);
+          expr = recv;
+        }
       } else {
         // Literal or call receiver: [1,2]., "abc"., {1:2}., s.split().
-        const exprM = beforeDot.match(/(\[[^\]]*\]|\{[^}]*\}|["'][^"']*["']|[A-Za-z_][A-Za-z0-9_.]*\([^()]*\))$/);
+        const exprM = beforeDot.match(/(\[[^\]]*\]|\{[^}]*\}|["'][^"']*["']|[A-Za-z_][A-Za-z0-9_.]*\([^()]*\)|\([^()]*\))$/);
         const inferred = exprM ? inferExprType(exprM[1], lang, vars) : null;
         if (inferred && byType[inferred]) pool = byType[inferred];
+        else if (exprM) {
+          pool = [];
+          expr = exprM[1];
+        }
       }
 
       if (pool) {
-        return { mode: "dot", prefix: memberPrefix, pool, allowEmpty: true };
+        return { mode: "dot", prefix: memberPrefix, pool, allowEmpty: true, expr };
       }
     }
   }
 
-  // Top-level completion: built-ins + user variables/functions
+  // Top-level completion: built-ins + user variables/functions + common modules (Python)
   const tokM = before.match(/(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)$/);
   const prefix = tokM ? tokM[1] : "";
   const globals = BUILTIN_HINTS[lang] || [];
-  const seen = new Set(globals.map((g) => g.name));
-  const pool = globals.concat(defs.filter((d) => !seen.has(d.name)));
-  return { mode: "global", prefix, pool, allowEmpty: false };
+  const seen = new Set(globals.map((g) => g.name.toLowerCase()));
+  const pool = globals.concat(defs.filter((d) => !seen.has(d.name.toLowerCase())));
+  if (lang === "python") {
+    for (const mod of PYTHON_COMMON_MODULES) {
+      const k = mod.name.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      pool.push(mod);
+    }
+  }
+  return { mode: "global", prefix, pool, allowEmpty: false, expr: "" };
 }
 
-function filterStartsWith(pool, prefix, allowEmpty) {
-  if (!prefix) return allowEmpty ? pool.slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
-  const q = prefix.toLowerCase();
-  return pool
-    .filter((item) => {
-      const low = item.name.toLowerCase();
-      return low !== q && low.startsWith(q);
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+function filterCompletionItems(pool, prefix, allowEmpty) {
+  const q = String(prefix || "").toLowerCase();
+  const scored = [];
+  for (const item of (pool || [])) {
+    const name = String(item && item.name || "");
+    if (!name) continue;
+    const low = name.toLowerCase();
+    if (!q) {
+      if (!allowEmpty) continue;
+      scored.push({ item, score: 50 });
+      continue;
+    }
+    if (low === q) continue;
+    let score = -1;
+    if (low.startsWith(q)) score = 0;
+    else if (low.includes(q)) score = 10 + Math.max(0, low.indexOf(q));
+    else {
+      let pi = 0;
+      for (let i = 0; i < low.length && pi < q.length; i++) {
+        if (low[i] === q[pi]) pi++;
+      }
+      if (pi === q.length) score = 30;
+    }
+    if (score >= 0) scored.push({ item, score });
+  }
+  scored.sort((a, b) => (a.score - b.score) || a.item.name.localeCompare(b.item.name));
+  return scored.slice(0, 120).map((x) => x.item);
 }
+
+function mergeSuggestItems(primary, secondary) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(primary || []), ...(secondary || [])]) {
+    if (!item || !item.name) continue;
+    const key = String(item.name).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out.slice(0, 120);
+}
+
+const PYTHON_COMMON_MODULES = [
+  "math","random","statistics","datetime","time","json","re","os","sys","pathlib","collections","itertools","functools",
+  "typing","dataclasses","enum","copy","string","decimal","fractions","uuid","subprocess","threading","asyncio","logging",
+  "sqlite3","csv","urllib","http","email","html","xml","unittest","argparse","pprint","bisect","heapq","array","base64",
+  "hashlib","hmac","secrets","glob","shutil","tempfile","importlib","inspect","traceback","types","warnings","platform",
+  "numpy","pandas","matplotlib","matplotlib.pyplot","seaborn","scipy","sklearn","requests","flask","django","fastapi",
+  "sympy","networkx","PIL","cv2","torch","tensorflow"
+].map((name) => prop(name, name, `Python module ${name}.`, "module"));
 
 function ensureSuggestMirror() {
   if (suggestMirror) return suggestMirror;
@@ -3298,6 +3409,34 @@ function acceptSuggest(idx = suggestIndex) {
   hideSuggest();
 }
 
+function requestPythonCompletions(ctx, target, allowEmpty) {
+  if (!target || practiceLang !== "python" || !practiceHintsEnabled) return;
+  if (!ctx || !pythonRuntimeInitialized) return;
+  const dynamicEligible = ctx.mode === "dot" ? Boolean(ctx.expr || allowEmpty || String(ctx.prefix || "").length >= 0) : (allowEmpty || String(ctx.prefix || "").length >= 1);
+  if (!dynamicEligible) return;
+  const key = `${ctx.mode}|${ctx.expr || ""}|${ctx.prefix || ""}|${target === practiceCode ? "code" : "nb"}`;
+  if (key === suggestDynamicKey && suggestDynamicItems.length) return;
+  suggestDynamicKey = key;
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(() => {
+    try {
+      const worker = ensurePracticeWorker();
+      suggestRequestId += 1;
+      const reqId = "suggest-" + suggestRequestId;
+      worker.postMessage({
+        id: reqId,
+        type: "complete",
+        expr: ctx.expr || "",
+        prefix: ctx.prefix || "",
+      });
+      worker.__codementorSuggestTarget = target;
+      worker.__codementorSuggestReq = reqId;
+      worker.__codementorSuggestKey = key;
+      worker.__codementorSuggestPrefixLen = String(ctx.prefix || "").length;
+    } catch (_) {}
+  }, 80);
+}
+
 function updateSuggest(allowEmpty = false, target = activeSuggestInput || practiceCode) {
   if (!target || !practiceHintsEnabled || target.readOnly || target.selectionStart !== target.selectionEnd) {
     hideSuggest();
@@ -3306,13 +3445,18 @@ function updateSuggest(allowEmpty = false, target = activeSuggestInput || practi
   activeSuggestInput = target;
   const fullBefore = getCodeContextBeforeCaret(target, target.selectionStart);
   const ctx = resolveCompletionContext(fullBefore, fullBefore.length, practiceLang);
-  const items = filterStartsWith(ctx.pool, ctx.prefix, allowEmpty || ctx.allowEmpty);
+  const staticItems = filterCompletionItems(ctx.pool, ctx.prefix, allowEmpty || ctx.allowEmpty);
+  const key = `${ctx.mode}|${ctx.expr || ""}|${ctx.prefix || ""}|${target === practiceCode ? "code" : "nb"}`;
+  const dynamicItems = (practiceLang === "python" && suggestDynamicKey === key) ? suggestDynamicItems : [];
+  const items = mergeSuggestItems(staticItems, dynamicItems);
   if (!items.length) {
+    if (practiceLang === "python") requestPythonCompletions(ctx, target, allowEmpty || ctx.allowEmpty);
     hideSuggest();
     return;
   }
   suggestIndex = 0;
   renderSuggest(items, ctx.prefix.length, target);
+  if (practiceLang === "python") requestPythonCompletions(ctx, target, allowEmpty || ctx.allowEmpty);
 }
 
 function handleSuggestKeydown(e, target) {

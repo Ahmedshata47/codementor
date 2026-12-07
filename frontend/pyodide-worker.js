@@ -207,7 +207,7 @@ function setInteractiveStdin(pyodide, sab) {
 }
 
 self.onmessage = async (event) => {
-  const { id, type, code, input, stdinSAB, args, keepState, echoExpr } = event.data || {};
+  const { id, type, code, input, stdinSAB, args, keepState, echoExpr, expr, prefix } = event.data || {};
   if (type === "reset") {
     try {
       if (initialized && runnerReady) {
@@ -216,6 +216,126 @@ self.onmessage = async (event) => {
       }
       if (id) self.postMessage({ id, type: "reset-done" });
     } catch (_) {}
+    return;
+  }
+
+  if (type === "complete") {
+    try {
+      const pyodide = await boot();
+      initialized = true;
+      ensureRunner(pyodide);
+      const q = String(prefix || "");
+      const ex = String(expr || "");
+      pyodide.globals.set("__codementor_expr", ex);
+      pyodide.globals.set("__codementor_prefix", q);
+      const items = await pyodide.runPythonAsync(`
+import inspect, builtins, keyword, sys, importlib
+__cm_items = []
+__cm_q = __codementor_prefix
+__cm_expr = __codementor_expr
+__cm_obj = None
+if __cm_expr:
+    try:
+        __cm_obj = eval(__cm_expr, {"__builtins__": builtins}, __codementor_nb_ns)
+    except Exception:
+        __cm_obj = None
+    if __cm_obj is None and __cm_expr.isidentifier():
+        try:
+            __cm_obj = __codementor_nb_ns.get(__cm_expr)
+        except Exception:
+            __cm_obj = None
+        if __cm_obj is None:
+            try:
+                __cm_obj = importlib.import_module(__cm_expr)
+            except Exception:
+                __cm_obj = None
+else:
+    __cm_obj = None
+
+def __cm_kind(v):
+    try:
+        if inspect.ismodule(v): return "module"
+        if inspect.isclass(v): return "class"
+        if callable(v): return "fn"
+    except Exception:
+        pass
+    return "var"
+
+def __cm_sig(name, v):
+    try:
+        if callable(v) and not inspect.isclass(v):
+            s = str(inspect.signature(v))
+            return name + s
+    except Exception:
+        pass
+    return name
+
+def __cm_doc(v):
+    try:
+        d = inspect.getdoc(v) or ""
+        return d.splitlines()[0][:120]
+    except Exception:
+        return ""
+
+if __cm_obj is not None:
+    try:
+        names = dir(__cm_obj)
+    except Exception:
+        names = []
+    for name in names:
+        if __cm_q and not name.lower().startswith(__cm_q.lower()): 
+            continue
+        if not __cm_q and name.startswith("_"):
+            continue
+        try:
+            v = getattr(__cm_obj, name)
+        except Exception:
+            v = None
+        k = __cm_kind(v)
+        __cm_items.append({"name": name, "sig": __cm_sig(name, v), "doc": __cm_doc(v) or ("Attribute on " + type(__cm_obj).__name__), "tag": type(__cm_obj).__name__, "kind": k, "insert": name + ("()" if k == "fn" else ""), "cursorBack": 1 if k == "fn" else 0})
+else:
+    __cm_seen = set()
+    def __cm_add(name, v, tag="py"):
+        if name in __cm_seen: return
+        if __cm_q and not name.lower().startswith(__cm_q.lower()): return
+        __cm_seen.add(name)
+        k = __cm_kind(v)
+        __cm_items.append({"name": name, "sig": __cm_sig(name, v), "doc": __cm_doc(v) or (k + " available in notebook"), "tag": tag, "kind": k, "insert": name + ("()" if k == "fn" else ""), "cursorBack": 1 if k == "fn" else 0})
+    for name, v in __codementor_nb_ns.items():
+        if name.startswith("__codementor_"): continue
+        __cm_add(name, v, "nb")
+    for name in dir(builtins):
+        if name.startswith("_") and __cm_q == "": continue
+        try: v = getattr(builtins, name)
+        except Exception: v = None
+        __cm_add(name, v, "builtin")
+    for name in keyword.kwlist:
+        if __cm_q and not name.lower().startswith(__cm_q.lower()): continue
+        if name in __cm_seen: continue
+        __cm_seen.add(name)
+        __cm_items.append({"name": name, "sig": name, "doc": "Python keyword.", "tag": "kw", "kind": "kw", "insert": name, "cursorBack": 0})
+    for name in getattr(sys, "stdlib_module_names", []):
+        if __cm_q and not name.lower().startswith(__cm_q.lower()): continue
+        if name in __cm_seen: continue
+        __cm_seen.add(name)
+        __cm_items.append({"name": name, "sig": name, "doc": "Python stdlib module (import to use).", "tag": "module", "kind": "module", "insert": name, "cursorBack": 0})
+
+__cm_items[:120]
+`);
+      const jsItems = (items && items.toJs) ? items.toJs({ dict_converter: Object.fromEntries }) : [];
+      if (items && items.destroy) items.destroy();
+      const plain = Array.from(jsItems || []).map((it) => ({
+        name: String(it.name || ""),
+        sig: String(it.sig || it.name || ""),
+        doc: String(it.doc || ""),
+        tag: String(it.tag || "py"),
+        insert: String(it.insert || it.name || ""),
+        cursorBack: Number(it.cursorBack || 0),
+      })).filter((it) => it.name);
+      if (id) self.postMessage({ id, type: "complete", items: plain, expr: ex, prefix: q });
+    } catch (err) {
+      if (id) self.postMessage({ id, type: "complete", items: [], expr: String(expr || ""), prefix: String(prefix || ""), error: String(err && err.message ? err.message : err) });
+    }
     return;
   }
 
