@@ -842,8 +842,9 @@ function handlePracticeMessage(msg) {
       const cellEl = notebookCellsEl && notebookCellsEl.querySelector(`[data-cell-id="${prevId}"]`);
       if (cellEl) {
         cellEl.classList.remove("is-running");
-        const execEl = cellEl.querySelector(".nb-exec");
-        if (execEl && cell) execEl.textContent = `In [${cell.exec}]`;
+      const execEl = cellEl.querySelector(".nb-exec");
+      if (execEl && cell) execEl.textContent = `In [${cell.exec}]:`;
+      updateNotebookCellOutput(cell);
       }
       if (msg.type === "error") {
         nbRunQueue = [];
@@ -2003,15 +2004,20 @@ function updateNotebookCellOutput(cell) {
   const outWrap = cellEl.querySelector(".nb-cell-out");
   const textEl = cellEl.querySelector(".nb-cell-text");
   const plotsEl = cellEl.querySelector(".nb-cell-plots");
+  const outPrompt = cellEl.querySelector(".nb-prompt-out");
   if (!outWrap || !textEl || !plotsEl) return;
 
+  const hasText = Boolean(cell.text);
+  const hasPlots = Boolean(cell.images && cell.images.length);
+  const hasOut = hasText || hasPlots;
   textEl.textContent = cell.text || "";
   textEl.classList.toggle("has-error", Boolean(cell.isError));
-  textEl.classList.toggle("hidden", !cell.text);
+  textEl.classList.toggle("hidden", !hasText);
   plotsEl.innerHTML = "";
   (cell.images || []).forEach((src) => appendPlotImage(plotsEl, src));
-  plotsEl.classList.toggle("hidden", !(cell.images && cell.images.length));
-  outWrap.classList.toggle("hidden", !cell.text && !(cell.images && cell.images.length));
+  plotsEl.classList.toggle("hidden", !hasPlots);
+  outWrap.classList.toggle("hidden", !hasOut);
+  if (outPrompt) outPrompt.textContent = hasOut && cell.exec ? `Out [${cell.exec}]:` : "";
 }
 
 function addNotebookCell(afterId = null, initialCode = "", focusNew = true) {
@@ -2116,7 +2122,7 @@ function runNotebookCell(cellId, clearQueue = true) {
   if (cellEl) {
     cellEl.classList.add("is-running");
     const execEl = cellEl.querySelector(".nb-exec");
-    if (execEl) execEl.textContent = "In [*]";
+    if (execEl) execEl.textContent = "In [*]:";
   }
   runPythonWorker(cell.code, true, true);
 }
@@ -2139,10 +2145,6 @@ function renderNotebookCells(focusCellId = null) {
 
     const head = document.createElement("div");
     head.className = "nb-cell-head";
-
-    const exec = document.createElement("span");
-    exec.className = "nb-exec";
-    exec.textContent = nbRunningCellId === cell.id ? "In [*]" : (cell.exec ? `In [${cell.exec}]` : "In [ ]");
 
     const runBtn = document.createElement("button");
     runBtn.type = "button";
@@ -2172,7 +2174,14 @@ function renderNotebookCells(focusCellId = null) {
       mkBtn("Delete", "Delete cell", () => deleteNotebookCell(cell.id), nbCells.length <= 1)
     );
 
-    head.append(exec, runBtn, tools);
+    head.append(runBtn, tools);
+
+    const inRow = document.createElement("div");
+    inRow.className = "nb-row nb-row-in";
+
+    const exec = document.createElement("div");
+    exec.className = "nb-prompt nb-exec";
+    exec.textContent = nbRunningCellId === cell.id ? "In [*]:" : (cell.exec ? `In [${cell.exec}]:` : "In [ ]:");
 
     const wrap = document.createElement("div");
     wrap.className = "nb-editor-wrap";
@@ -2234,13 +2243,23 @@ function renderNotebookCells(focusCellId = null) {
 
     const outWrap = document.createElement("div");
     outWrap.className = "nb-cell-out";
+    const outRow = document.createElement("div");
+    outRow.className = "nb-row nb-row-out";
+    const outPrompt = document.createElement("div");
+    outPrompt.className = "nb-prompt nb-prompt-out";
+    outPrompt.textContent = "";
+    const outMain = document.createElement("div");
+    outMain.className = "nb-out-main";
     const textEl = document.createElement("pre");
     textEl.className = "nb-cell-text";
     const plotsEl = document.createElement("div");
     plotsEl.className = "nb-cell-plots";
-    outWrap.append(textEl, plotsEl);
+    outMain.append(textEl, plotsEl);
+    outRow.append(outPrompt, outMain);
+    outWrap.append(outRow);
 
-    card.append(head, wrap, outWrap);
+    inRow.append(exec, wrap);
+    card.append(head, inRow, outWrap);
     notebookCellsEl.appendChild(card);
 
     autoResizeCell(ta);
