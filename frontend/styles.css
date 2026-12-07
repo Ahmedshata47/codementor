@@ -1166,18 +1166,18 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .nb-cell-out.hidden { display: none; }
 .nb-out-main {
-  min-width: 0; padding: 14px 20px 18px;
+  min-width: 0; padding: 10px 16px 12px;
   border-left: 1px solid rgba(140,180,255,0.08);
-  display: flex; flex-direction: column; gap: 12px;
+  display: flex; flex-direction: column; gap: 8px;
 }
 .nb-cell-text {
   margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.88rem; line-height: 1.72; color: #d7e7d7; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 0.86rem; line-height: 1.65; color: #d7e7d7; white-space: pre-wrap; overflow-wrap: anywhere;
   min-height: 1.2em;
 }
 .nb-cell-text.has-error { color: #fca5a5; }
-.nb-cell-plots { display: flex; flex-direction: column; gap: 14px; align-items: stretch; width: 100%; }
-.nb-cell-plots .practice-plot-img { width: 100%; max-width: 100%; height: auto; }
+.nb-cell-plots { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; width: 100%; }
+.nb-cell-plots .practice-plot-img { width: auto; max-width: min(100%, 920px); max-height: 52vh; height: auto; object-fit: contain; }
 .practice-preview { flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; background: #0b0d12; }
 .practice-preview.hidden { display: none; }
 .practice-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
