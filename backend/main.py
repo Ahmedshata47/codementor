@@ -497,6 +497,40 @@ def _strip_fences(text: str) -> str:
     return text.replace("```", "")
 
 
+def _trim_completion_overlap(prefix: str, completion: str) -> str:
+    """Drop echoed prefix/token text if the model repeats characters before the cursor."""
+    if not completion or not prefix:
+        return completion
+    last_line = prefix.split("\n")[-1]
+    if not last_line:
+        return completion
+
+    if completion.startswith(last_line):
+        return completion[len(last_line):]
+
+    trimmed_line = last_line.lstrip()
+    if trimmed_line and completion.lstrip().startswith(trimmed_line):
+        lead = len(completion) - len(completion.lstrip())
+        out = completion[lead + len(trimmed_line):]
+        if last_line.endswith(" ") and out.startswith(" "):
+            out = out[1:]
+        return out
+
+    tok_m = re.search(r"([A-Za-z_][A-Za-z0-9_.]*)$", last_line)
+    if tok_m:
+        tok = tok_m.group(1)
+        if completion.startswith(tok):
+            return completion[len(tok):]
+        if "." in tok:
+            tail = tok.rsplit(".", 1)[-1]
+            if tail and completion.startswith(tail):
+                return completion[len(tail):]
+
+    if last_line.endswith(" ") and completion.startswith(" "):
+        return completion[1:]
+    return completion
+
+
 def _event_stream(client: OpenAI, messages: List[dict]) -> Iterator[str]:
     """Blocking generator: iterates the upstream stream, filters, re-emits SSE."""
     content_guard = CodeFenceFilter()
@@ -565,7 +599,8 @@ def complete(req: CompleteRequest, request: Request):
     client = get_client()
     system = (
         "You are an inline code completion engine for a code editor. "
-        "Return ONLY the code to insert at the cursor. "
+        "Return ONLY the new characters to insert immediately at <CURSOR>. "
+        "Do NOT repeat any characters already present in <PREFIX> before <CURSOR>. "
         "No markdown, no backticks, no explanation. "
         "Keep completion short (1-8 lines), continuation only."
     )
@@ -603,6 +638,7 @@ def complete(req: CompleteRequest, request: Request):
             msg = completion.choices[0].message
             text = (getattr(msg, "content", None) or "").rstrip()
         text = _strip_fences(text).replace("\r\n", "\n").rstrip()
+        text = _trim_completion_overlap(prefix, text)
         if len(text) > 800:
             text = text[:800]
         return {"completion": text}

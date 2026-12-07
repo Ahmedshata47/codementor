@@ -125,6 +125,17 @@ check("complete 200", r.status_code == 200)
 check("complete preserves indent & strips fences", r.json().get("completion") == "    return a + b", repr(r.json()))
 check("complete disables thinking", complete_captured.get("extra_body", {}).get("chat_template_kwargs", {}).get("enable_thinking") is False)
 
+# 7. Overlap trimming: echoed "im" -> "import math" becomes "port math"
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="import math"))]
+    ))))
+r = client.post("/api/complete", json={"language": "python", "prefix": "im"})
+check("complete trims echoed token 'im'", r.json().get("completion") == "port math", repr(r.json()))
+
+r = client.post("/api/complete", json={"language": "python", "prefix": "  import "})
+check("complete trims echoed line 'import '", r.json().get("completion") == "math", repr(r.json()))
+
 print()
 failed = sum(1 for x in results if not x)
 print(f"{len(results) - failed}/{len(results)} checks passed")

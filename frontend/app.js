@@ -3641,6 +3641,36 @@ function checkGhostCaret(target) {
   }
 }
 
+function trimGhostOverlap(prefix, completion) {
+  let out = String(completion || "").replace(/\r\n/g, "\n");
+  if (!out || !prefix) return out;
+  const lastLine = String(prefix).split("\n").pop() || "";
+  if (!lastLine) return out;
+
+  if (out.startsWith(lastLine)) return out.slice(lastLine.length);
+
+  const trimmedLine = lastLine.trimStart();
+  if (trimmedLine && out.trimStart().startsWith(trimmedLine)) {
+    const lead = out.length - out.trimStart().length;
+    out = out.slice(lead + trimmedLine.length);
+    if (lastLine.endsWith(" ") && out.startsWith(" ")) out = out.slice(1);
+    return out;
+  }
+
+  const tokM = lastLine.match(/([A-Za-z_][A-Za-z0-9_.]*)$/);
+  if (tokM) {
+    const tok = tokM[1];
+    if (out.startsWith(tok)) return out.slice(tok.length);
+    if (tok.includes(".")) {
+      const tail = tok.split(".").pop();
+      if (tail && out.startsWith(tail)) return out.slice(tail.length);
+    }
+  }
+
+  if (lastLine.endsWith(" ") && out.startsWith(" ")) return out.slice(1);
+  return out;
+}
+
 function scheduleGhost(target) {
   clearGhost();
   if (!target || !practiceHintsEnabled || target.readOnly) return;
@@ -3680,7 +3710,8 @@ function scheduleGhost(target) {
       });
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
-      const text = typeof data.completion === "string" ? data.completion.replace(/\r\n/g, "\n") : "";
+      const rawText = typeof data.completion === "string" ? data.completion.replace(/\r\n/g, "\n") : "";
+      const text = trimGhostOverlap(fullPrefix, rawText);
       if (!text.trim()) return;
       if (ghostController !== controller) return;
       if (document.activeElement !== target || target.value !== snapshot || target.selectionStart !== caret) return;
