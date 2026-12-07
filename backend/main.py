@@ -37,6 +37,7 @@ from guard import CodeFenceFilter
 
 # ── Configuration (all overridable via environment variables) ────────────
 MODEL = os.getenv("MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+COMPLETION_MODEL = os.getenv("COMPLETION_MODEL", "").strip() or MODEL
 TEMPERATURE = float(os.getenv("TEMPERATURE", "1"))
 TOP_P = float(os.getenv("TOP_P", "0.95"))
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "16384"))
@@ -492,9 +493,27 @@ def _sse(payload: dict) -> str:
 
 
 def _strip_fences(text: str) -> str:
+    for tag in (
+        "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>", "<|endoftext|>",
+        "<fim_prefix>", "<fim_suffix>", "<fim_middle>",
+        "<PREFIX>", "</PREFIX>", "<SUFFIX>", "</SUFFIX>",
+        "<MIDDLE>", "</MIDDLE>", "<CURSOR>",
+    ):
+        text = text.replace(tag, "")
     text = re.sub(r"^\s*```[a-zA-Z0-9_+\-]*\r?\n", "", text)
     text = re.sub(r"\r?\n```\s*$", "", text)
     return text.replace("```", "")
+
+
+def _should_complete_multiline(prefix: str) -> bool:
+    """Match VS Code/Continue: multiline only on blank/indented lines or block openers."""
+    last_line = prefix.split("\n")[-1]
+    stripped = last_line.strip()
+    if not stripped:
+        return True
+    if last_line.rstrip().endswith((":", "{")):
+        return True
+    return False
 
 
 def _trim_completion_overlap(prefix: str, completion: str) -> str:
@@ -529,6 +548,82 @@ def _trim_completion_overlap(prefix: str, completion: str) -> str:
     if last_line.endswith(" ") and completion.startswith(" "):
         return completion[1:]
     return completion
+
+
+def _trim_suffix_overlap(suffix: str, completion: str) -> str:
+    """Drop trailing completion characters that already appear at the start of suffix."""
+    if not completion or not suffix:
+        return completion
+    limit = min(len(completion), len(suffix), 200)
+    for size in range(limit, 0, -1):
+        if suffix.startswith(completion[-size:]):
+            return completion[:-size]
+    return completion
+
+
+def _collapse_repeated_lines(text: str) -> str:
+    """Truncate runaway model repetition loops (>2 identical non-empty lines)."""
+    lines = text.split("\n")
+    out = []
+    repeat_count = 0
+    prev = None
+    for line in lines:
+        if line.strip() and line == prev:
+            repeat_count += 1
+            if repeat_count >= 2:
+                break
+        else:
+            repeat_count = 0
+        out.append(line)
+        prev = line
+    return "\n".join(out)
+
+
+def _fix_late_python_imports(prefix: str, text: str) -> str:
+    """Hoist top-level Python imports emitted after code lines up before usage."""
+    if "\n" not in text:
+        return text
+    lines = text.split("\n")
+    import_re = re.compile(r"^(?:import\s+\S+|from\s+\S+\s+import\s+.+)$")
+    has_code_before = False
+    has_late_import = False
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        if import_re.match(s) and line == line.lstrip():
+            if has_code_before:
+                has_late_import = True
+                break
+        else:
+            has_code_before = True
+    if not has_late_import:
+        return text
+
+    imports = []
+    body = []
+    for line in lines:
+        s = line.strip()
+        if import_re.match(s) and line == line.lstrip():
+            if s not in prefix and line not in imports:
+                imports.append(line)
+        else:
+            body.append(line)
+    return "\n".join(imports + body)
+
+
+def _postprocess_completion(prefix: str, suffix: str, raw: str, lang: str, multiline: bool) -> str:
+    text = _strip_fences(raw).replace("\r\n", "\n").rstrip()
+    if not multiline and "\n" in text:
+        text = text.split("\n", 1)[0].rstrip()
+    text = _trim_completion_overlap(prefix, text)
+    text = _trim_suffix_overlap(suffix, text)
+    text = _collapse_repeated_lines(text).rstrip()
+    if lang == "python" and multiline:
+        text = _fix_late_python_imports(prefix, text)
+    if len(text) > 600:
+        text = text[:600].rstrip()
+    return text
 
 
 def _event_stream(client: OpenAI, messages: List[dict]) -> Iterator[str]:
@@ -592,55 +687,54 @@ def complete(req: CompleteRequest, request: Request):
 
     prefix = (req.prefix or "")[-4000:]
     suffix = (req.suffix or "")[:1200]
-    cell_code = (req.cell_code or "")[-1200:]
-    if not prefix.strip() and not cell_code.strip():
+    if not prefix.strip():
+        prefix = (req.cell_code or "")[-1200:]
+    if not prefix.strip():
         return {"completion": ""}
+
+    multiline = _should_complete_multiline(prefix)
+    stop_seqs = ["\n\n", "</MIDDLE>", "<|", "```"] if multiline else ["\n", "</MIDDLE>", "<|", "```"]
 
     client = get_client()
     system = (
-        "You are an inline code completion engine for a code editor. "
-        "Return ONLY the new characters to insert immediately at <CURSOR>. "
-        "Do NOT repeat any characters already present in <PREFIX> before <CURSOR>. "
-        "No markdown, no backticks, no explanation. "
-        "Keep completion short (1-8 lines), continuation only."
+        "You are a Fill-In-the-Middle (FIM) code completion engine like GitHub Copilot. "
+        "Predict ONLY the missing code inside <MIDDLE></MIDDLE> between <PREFIX> and <SUFFIX>. "
+        "Rules:\n"
+        "- Never repeat characters already at the end of <PREFIX> or start of <SUFFIX>.\n"
+        "- Never emit imports AFTER lines that call them; put needed imports first or omit them.\n"
+        "- No markdown fences, no backticks, no explanations.\n"
+        + ("- Complete only the next 1-5 lines." if multiline else "- Complete only the current single line.")
     )
     user = (
         f"Language: {lang}\n"
-        "Continue the code at <CURSOR>.\n"
-        "Return only the inserted code.\n\n"
-        "<PREFIX>\n"
-        f"{prefix}\n"
-        "</PREFIX>\n"
-        "<CURSOR>\n"
-        "<SUFFIX>\n"
-        f"{suffix}\n"
-        "</SUFFIX>\n"
-        "<CURRENT_CELL>\n"
-        f"{cell_code}\n"
-        "</CURRENT_CELL>"
+        f"<PREFIX>{prefix}</PREFIX>\n"
+        f"<SUFFIX>{suffix}</SUFFIX>\n"
+        "Return ONLY the exact text for <MIDDLE>:"
     )
 
     try:
         completion = client.chat.completions.create(
-            model=MODEL,
+            model=COMPLETION_MODEL,
             messages=[
                 {"role": "system", "content": system},
+                {"role": "user", "content": "Language: python\n<PREFIX>import m</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
+                {"role": "assistant", "content": "ath"},
+                {"role": "user", "content": "Language: python\n<PREFIX># Load iris dataset\n</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
+                {"role": "assistant", "content": "from sklearn.datasets import load_iris\niris = load_iris()\nX, y = iris.data, iris.target"},
                 {"role": "user", "content": user},
             ],
-            temperature=0.2,
+            temperature=0.15,
             top_p=0.9,
-            max_tokens=120,
+            max_tokens=96 if multiline else 64,
+            stop=stop_seqs,
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             stream=False,
         )
-        text = ""
+        raw = ""
         if completion.choices:
             msg = completion.choices[0].message
-            text = (getattr(msg, "content", None) or "").rstrip()
-        text = _strip_fences(text).replace("\r\n", "\n").rstrip()
-        text = _trim_completion_overlap(prefix, text)
-        if len(text) > 800:
-            text = text[:800]
+            raw = (getattr(msg, "content", None) or "").rstrip()
+        text = _postprocess_completion(prefix, suffix, raw, lang, multiline)
         return {"completion": text}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Completion error: {exc}")

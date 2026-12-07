@@ -136,6 +136,36 @@ check("complete trims echoed token 'im'", r.json().get("completion") == "port ma
 r = client.post("/api/complete", json={"language": "python", "prefix": "  import "})
 check("complete trims echoed line 'import '", r.json().get("completion") == "math", repr(r.json()))
 
+# 8. Mid-line single-line stop + newline truncation, suffix overlap, and late import hoisting
+midline_captured = {}
+
+
+def fake_midline(**kwargs):
+    midline_captured.update(kwargs)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="a + b)\nprint('extra line')"))]
+    )
+
+
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=fake_midline)))
+r = client.post("/api/complete", json={"language": "python", "prefix": "print(", "suffix": ")\n"})
+check("midline uses newline stop", "\n" in midline_captured.get("stop", []))
+check("midline truncates extra lines & trims suffix", r.json().get("completion") == "a + b", repr(r.json()))
+
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            content="iris = load_iris()\nX_train = train_test_split(X)\nfrom sklearn.model_selection import train_test_split"
+        ))]
+    ))))
+r = client.post("/api/complete", json={"language": "python", "prefix": "# Load dataset\n"})
+check(
+    "hoists late python import before usage",
+    r.json().get("completion", "").startswith("from sklearn.model_selection import train_test_split\niris = load_iris()"),
+    repr(r.json()),
+)
+
 print()
 failed = sum(1 for x in results if not x)
 print(f"{len(results) - failed}/{len(results)} checks passed")

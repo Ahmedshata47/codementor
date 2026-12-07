@@ -3543,6 +3543,25 @@ let ghostText = "";
 let ghostCaret = 0;
 let ghostInput = null;
 let ghostSnapshot = "";
+const ghostCache = new Map();
+const GHOST_CACHE_LIMIT = 40;
+
+function ghostCacheGet(key) {
+  if (!ghostCache.has(key)) return null;
+  const val = ghostCache.get(key);
+  ghostCache.delete(key);
+  ghostCache.set(key, val);
+  return val;
+}
+
+function ghostCacheSet(key, val) {
+  if (ghostCache.has(key)) ghostCache.delete(key);
+  ghostCache.set(key, val);
+  if (ghostCache.size > GHOST_CACHE_LIMIT) {
+    const oldest = ghostCache.keys().next().value;
+    ghostCache.delete(oldest);
+  }
+}
 
 function syncGhostScroll(target) {
   if (!practiceGhostInner || !target) return;
@@ -3686,6 +3705,12 @@ function scheduleGhost(target) {
   const suffix = snapshot.slice(caret, caret + 1200);
   const cellCode = target === practiceCode ? "" : snapshot;
   const lang = practiceLang;
+  const cacheKey = `${lang}|${fullPrefix.slice(-600)}|${suffix.slice(0, 200)}`;
+  const cached = ghostCacheGet(cacheKey);
+  if (cached !== null) {
+    if (cached) renderGhost(target, caret, cached);
+    return;
+  }
 
   ghostTimer = setTimeout(async () => {
     if (document.activeElement !== target) return;
@@ -3712,6 +3737,7 @@ function scheduleGhost(target) {
       const data = await res.json().catch(() => ({}));
       const rawText = typeof data.completion === "string" ? data.completion.replace(/\r\n/g, "\n") : "";
       const text = trimGhostOverlap(fullPrefix, rawText);
+      ghostCacheSet(cacheKey, text.trim() ? text : "");
       if (!text.trim()) return;
       if (ghostController !== controller) return;
       if (document.activeElement !== target || target.value !== snapshot || target.selectionStart !== caret) return;
