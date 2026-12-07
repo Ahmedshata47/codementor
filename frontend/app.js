@@ -3388,11 +3388,20 @@ function renderSuggest(items, prefixLen, target = activeSuggestInput || practice
 
   const foot = document.createElement("div");
   foot.className = "practice-suggest-foot";
-  foot.textContent = "Tab or Enter to insert • ↑↓ to navigate • Esc to close";
   practiceSuggest.appendChild(foot);
+  updateSuggestFooter();
 
   practiceSuggest.classList.remove("hidden");
   positionSuggest(target.selectionStart, target);
+}
+
+function updateSuggestFooter() {
+  const foot = practiceSuggest && practiceSuggest.querySelector(".practice-suggest-foot");
+  if (!foot) return;
+  const hasGhost = Boolean(ghostText && ghostInput === activeSuggestInput);
+  foot.textContent = hasGhost
+    ? "Enter to insert • Tab for AI completion • ↑↓ navigate • Esc close"
+    : "Tab or Enter to insert • ↑↓ to navigate • Esc to close";
 }
 
 function refreshSuggestSelection() {
@@ -3506,7 +3515,13 @@ function handleSuggestKeydown(e, target) {
     refreshSuggestSelection();
     return true;
   }
-  if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+  const hasGhost = Boolean(ghostText && ghostInput === target);
+  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    acceptSuggest(suggestIndex);
+    return true;
+  }
+  if (e.key === "Tab" && !hasGhost && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     acceptSuggest(suggestIndex);
     return true;
@@ -3552,6 +3567,7 @@ function clearGhost() {
   if (prevTarget && prevTarget !== practiceCode) {
     autoResizeCell(prevTarget);
   }
+  updateSuggestFooter();
 }
 
 function canShowGhostAt(target, caret) {
@@ -3580,6 +3596,7 @@ function renderGhost(target, caret, completion) {
   practiceGhostSuffix.textContent = completion;
   practiceGhost.classList.remove("hidden");
   syncGhostScroll(target);
+  updateSuggestFooter();
 
   if (target !== practiceCode) {
     const lineH = parseFloat(getComputedStyle(target).lineHeight) || 26;
