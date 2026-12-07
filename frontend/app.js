@@ -843,7 +843,7 @@ function handlePracticeMessage(msg) {
       if (cellEl) {
         cellEl.classList.remove("is-running");
         const execEl = cellEl.querySelector(".nb-exec");
-        if (execEl && cell) execEl.textContent = `[${cell.exec}]`;
+        if (execEl && cell) execEl.textContent = `In [${cell.exec}]`;
       }
       if (msg.type === "error") {
         nbRunQueue = [];
@@ -1993,7 +1993,7 @@ function runPractice() {
 function autoResizeCell(el) {
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = Math.max(76, el.scrollHeight) + "px";
+  el.style.height = Math.max(120, el.scrollHeight) + "px";
 }
 
 function updateNotebookCellOutput(cell) {
@@ -2116,7 +2116,7 @@ function runNotebookCell(cellId, clearQueue = true) {
   if (cellEl) {
     cellEl.classList.add("is-running");
     const execEl = cellEl.querySelector(".nb-exec");
-    if (execEl) execEl.textContent = "[*]";
+    if (execEl) execEl.textContent = "In [*]";
   }
   runPythonWorker(cell.code, true, true);
 }
@@ -2142,7 +2142,7 @@ function renderNotebookCells(focusCellId = null) {
 
     const exec = document.createElement("span");
     exec.className = "nb-exec";
-    exec.textContent = nbRunningCellId === cell.id ? "[*]" : (cell.exec ? `[${cell.exec}]` : "[ ]");
+    exec.textContent = nbRunningCellId === cell.id ? "In [*]" : (cell.exec ? `In [${cell.exec}]` : "In [ ]");
 
     const runBtn = document.createElement("button");
     runBtn.type = "button";

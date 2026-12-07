@@ -829,8 +829,8 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 
 .practice-dialog {
-  width: min(1220px, calc(100vw - 28px));
-  height: min(820px, calc(100dvh - 28px));
+  width: min(1680px, calc(100vw - 16px));
+  height: min(96dvh, calc(100dvh - 16px));
   padding: 0;
   border: 1px solid rgba(26, 143, 212, 0.28);
   border-radius: 24px;
@@ -955,10 +955,10 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .practice-lang.is-active .lang-dot { background: var(--accent-2); box-shadow: 0 0 0 3px rgba(255,163,0,0.16); }
 .practice-body {
   flex: 1; min-height: 0; display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas: "code output" "input input";
-  gap: 16px; padding: 18px 24px;
+  gap: 16px; padding: 16px 20px;
 }
 .practice-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .practice-code-pane { grid-area: code; }
@@ -1026,7 +1026,7 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .practice-code {
   flex: 1; width: 100%; min-height: 0; max-height: none; resize: none; white-space: pre; tab-size: 4;
   padding: 18px; border: 0; border-radius: 0; background: transparent; color: #dceaff;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84rem; line-height: 1.7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; line-height: 1.7;
   overflow: auto; scrollbar-width: thin; outline: none;
 }
 .practice-code:focus { box-shadow: inset 0 0 0 1px rgba(26,143,212,0.35); }
@@ -1053,32 +1053,41 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .practice-output {
   flex: 0 0 auto; margin: 0; padding: 18px; border: 0; border-radius: 0; background: transparent;
-  color: #b9d7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem;
+  color: #b9d7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84rem;
   line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .practice-output.hidden { display: none; }
 .practice-output.has-error { color: #fca5a5; }
 .practice-plots {
-  display: flex; flex-direction: column; gap: 12px; padding: 0 18px 18px;
+  display: flex; flex-direction: column; gap: 14px; padding: 0 18px 18px;
+  align-items: stretch;
 }
 .practice-plots.hidden { display: none; }
 .practice-plot-img {
-  max-width: 100%; height: auto; border-radius: 10px;
-  background: #ffffff; padding: 6px;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #ffffff; padding: 8px;
   border: 1px solid rgba(140, 180, 255, 0.2);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.22);
 }
 .practice-body.hidden { display: none; }
 .practice-notebook {
   flex: 1; min-height: 0; display: flex; flex-direction: column;
-  padding: 14px 24px 12px; gap: 12px;
+  padding: 14px 20px 16px; gap: 12px;
+  align-items: center;
 }
 .practice-notebook.hidden { display: none; }
 .notebook-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  width: min(100%, 1400px);
 }
 .notebook-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .nb-btn { font-size: 0.75rem; padding: 7px 12px; }
 .notebook-notice {
+  width: min(100%, 1400px);
   padding: 9px 13px; border-radius: 10px;
   border: 1px solid rgba(26, 143, 212, 0.35);
   background: rgba(0, 98, 155, 0.14);
@@ -1096,7 +1105,8 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .notebook-cells {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin;
-  display: flex; flex-direction: column; gap: 12px; padding-right: 4px;
+  display: flex; flex-direction: column; gap: 14px; padding-right: 4px;
+  width: min(100%, 1400px);
 }
 .nb-cell {
   border: 1px solid rgba(140,180,255,0.14); border-radius: 14px;
@@ -1113,8 +1123,8 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   background: linear-gradient(180deg, rgba(22, 40, 64, 0.9), rgba(14, 28, 48, 0.9));
 }
 .nb-exec {
-  min-width: 36px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.72rem; font-weight: 700; color: #97a9c0;
+  min-width: 56px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem; font-weight: 700; color: #7ea7d6;
 }
 .nb-cell.is-running .nb-exec { color: #ffd58a; }
 .nb-run-btn {
@@ -1134,24 +1144,24 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .nb-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .nb-editor-wrap { position: relative; }
 .nb-cell-code {
-  display: block; width: 100%; min-height: 76px; resize: none; white-space: pre; tab-size: 4;
-  padding: 12px 14px; border: 0; background: transparent; color: #dceaff;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.83rem; line-height: 1.65;
+  display: block; width: 100%; min-height: 120px; resize: none; white-space: pre; tab-size: 4;
+  padding: 14px 16px; border: 0; background: transparent; color: #dceaff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88rem; line-height: 1.7;
   overflow-x: auto; outline: none;
 }
 .nb-cell-code:focus { box-shadow: inset 0 0 0 1px rgba(26,143,212,0.35); }
 .nb-cell-out {
   border-top: 1px solid rgba(140,180,255,0.1); background: #050b14;
-  border-radius: 0 0 14px 14px; padding: 10px 14px;
-  display: flex; flex-direction: column; gap: 8px;
+  border-radius: 0 0 14px 14px; padding: 12px 16px 16px;
+  display: flex; flex-direction: column; gap: 10px;
 }
 .nb-cell-out.hidden { display: none; }
 .nb-cell-text {
   margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem; line-height: 1.6; color: #b9d7b9; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 0.82rem; line-height: 1.65; color: #b9d7b9; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .nb-cell-text.has-error { color: #fca5a5; }
-.nb-cell-plots { display: flex; flex-direction: column; gap: 8px; }
+.nb-cell-plots { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
 .practice-preview { flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; background: #0b0d12; }
 .practice-preview.hidden { display: none; }
 .practice-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -1233,6 +1243,13 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   .topbar { padding-left: 14px; padding-right: 14px; }
 }
 
+@media (max-width: 980px) {
+  .practice-dialog { width: calc(100vw - 10px); height: calc(100dvh - 10px); border-radius: 18px; }
+  .practice-body { grid-template-columns: 1fr; grid-template-rows: minmax(260px, 42dvh) minmax(0, 1fr) auto; grid-template-areas: "code" "output" "input"; padding: 12px; gap: 12px; }
+  .practice-body.interactive { grid-template-rows: minmax(260px, 42dvh) minmax(0, 1fr); grid-template-areas: "code" "output"; }
+  .practice-head, .practice-toolbar, .practice-notebook, .practice-foot { padding-left: 14px; padding-right: 14px; }
+}
+
 @media (max-width: 560px) {
   .bubble { max-width: 100%; }
   .msg.mentor .bubble { width: 100%; max-width: 100%; }
@@ -1240,6 +1257,8 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   .inputwrap { gap: 8px; }
   .send, .stop { padding: 12px 14px; }
   .hint { font-size: 0.68rem; }
+  .practice-head h2 { font-size: 1.2rem; }
+  .nb-cell-code { min-height: 96px; font-size: 0.84rem; }
 }
 
 @media (max-width: 700px) {
