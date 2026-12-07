@@ -234,6 +234,10 @@ const practiceGitHub = document.getElementById("practiceGitHub");
 const practicePush = document.getElementById("practicePush");
 const practiceHintsToggle = document.getElementById("practiceHintsToggle");
 const practiceSuggest = document.getElementById("practiceSuggest");
+const practiceGhost = document.getElementById("practiceGhost");
+const practiceGhostInner = document.getElementById("practiceGhostInner");
+const practiceGhostPrefix = document.getElementById("practiceGhostPrefix");
+const practiceGhostSuffix = document.getElementById("practiceGhostSuffix");
 const loginGate = document.getElementById("loginGate");
 const loginWait = document.getElementById("loginWait");
 const loginError = document.getElementById("loginError");
@@ -1036,6 +1040,7 @@ function setPythonMode(mode) {
   if (mode !== "editor" && mode !== "notebook") return;
   if (pythonMode === mode) return;
   hideSuggest();
+  clearGhost();
   stopPractice(false);
   pythonMode = mode;
   try { localStorage.setItem(PYTHON_MODE_KEY, mode); } catch (_) {}
@@ -1066,6 +1071,7 @@ function setPracticeLang(lang) {
   practiceDrafts[practiceLang] = practiceCode.value;
   stopPractice(false);
   hideSuggest();
+  clearGhost();
   practiceLang = lang;
   applyPracticeLangChrome(lang);
   practiceCode.value = practiceDrafts[lang] || PRACTICE_STARTERS[lang];
@@ -2234,16 +2240,20 @@ function renderNotebookCells(focusCellId = null) {
       saveNbDraft();
       autoResizeCell(ta);
       updateSuggest(false, ta);
+      scheduleGhost(ta);
     });
     ta.addEventListener("focus", () => {
       activeSuggestInput = ta;
     });
     ta.addEventListener("scroll", () => {
       if (suggestItems.length && activeSuggestInput === ta) positionSuggest(ta.selectionStart, ta);
+      if (ghostInput === ta && ghostText) syncGhostScroll(ta);
     });
+    ta.addEventListener("mouseup", () => checkGhostCaret(ta));
     ta.addEventListener("blur", () => {
       setTimeout(() => {
         if (activeSuggestInput === ta) hideSuggest();
+        if (ghostInput === ta) clearGhost();
       }, 120);
     });
     ta.addEventListener("paste", (e) => {
@@ -2257,9 +2267,11 @@ function renderNotebookCells(focusCellId = null) {
     ta.addEventListener("dragover", (e) => e.preventDefault());
     ta.addEventListener("keydown", (e) => {
       if (handleSuggestKeydown(e, ta)) return;
+      if (handleGhostKeydown(e, ta)) return;
       if (e.shiftKey && e.key === "Enter") {
         e.preventDefault();
         hideSuggest();
+        clearGhost();
         const nextCell = nbCells[idx + 1] || addNotebookCell(cell.id, "", false);
         runNotebookCell(cell.id, true);
         const nextTa = notebookCellsEl.querySelector(`[data-cell-id="${nextCell.id}"] .nb-cell-code`);
@@ -2269,7 +2281,13 @@ function renderNotebookCells(focusCellId = null) {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         hideSuggest();
+        clearGhost();
         runNotebookCell(cell.id, true);
+      }
+    });
+    ta.addEventListener("keyup", (e) => {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+        checkGhostCaret(ta);
       }
     });
 
@@ -2999,6 +3017,7 @@ let suggestRequestId = 0;
 let suggestDynamicItems = [];
 let suggestDynamicKey = "";
 let suggestTimer = null;
+let pythonRuntimeInitialized = false;
 
 function syncHintsToggle() {
   if (!practiceHintsToggle) return;
@@ -3009,7 +3028,10 @@ function syncHintsToggle() {
   dot.className = "hints-dot";
   dot.setAttribute("aria-hidden", "true");
   practiceHintsToggle.append(dot, document.createTextNode(practiceHintsEnabled ? "Built-in hints: On" : "Built-in hints: Off"));
-  if (!practiceHintsEnabled) hideSuggest();
+  if (!practiceHintsEnabled) {
+    hideSuggest();
+    clearGhost();
+  }
 }
 
 function inferExprType(expr, lang, vars) {
@@ -3388,6 +3410,7 @@ function acceptSuggest(idx = suggestIndex) {
   const item = suggestItems[idx];
   const target = activeSuggestInput || practiceCode;
   if (!item || !target) return;
+  clearGhost();
   const caret = target.selectionStart;
   const start = caret - suggestPrefixLen;
   const val = target.value;
@@ -3497,21 +3520,198 @@ function handleSuggestKeydown(e, target) {
   return false;
 }
 
+// ── Copilot Ghost-Text AI Completion ──────────────────────────────────────
+const GHOST_DEBOUNCE_MS = 380;
+let ghostTimer = null;
+let ghostController = null;
+let ghostText = "";
+let ghostCaret = 0;
+let ghostInput = null;
+let ghostSnapshot = "";
+
+function syncGhostScroll(target) {
+  if (!practiceGhostInner || !target) return;
+  practiceGhostInner.style.transform = `translate3d(${-target.scrollLeft}px, ${-target.scrollTop}px, 0)`;
+}
+
+function clearGhost() {
+  clearTimeout(ghostTimer);
+  ghostTimer = null;
+  if (ghostController) {
+    try { ghostController.abort(); } catch (_) {}
+    ghostController = null;
+  }
+  const prevTarget = ghostInput;
+  ghostText = "";
+  ghostCaret = 0;
+  ghostInput = null;
+  ghostSnapshot = "";
+  if (practiceGhost) practiceGhost.classList.add("hidden");
+  if (practiceGhostPrefix) practiceGhostPrefix.textContent = "";
+  if (practiceGhostSuffix) practiceGhostSuffix.textContent = "";
+  if (prevTarget && prevTarget !== practiceCode) {
+    autoResizeCell(prevTarget);
+  }
+}
+
+function canShowGhostAt(target, caret) {
+  if (!target || !practiceHintsEnabled || target.readOnly) return false;
+  if (target.selectionStart !== target.selectionEnd || target.selectionStart !== caret) return false;
+  const restOfLine = target.value.slice(caret).split("\n")[0];
+  return restOfLine.trim() === "";
+}
+
+function renderGhost(target, caret, completion) {
+  if (!practiceGhost || !practiceGhostPrefix || !practiceGhostSuffix) return;
+  if (!completion || !canShowGhostAt(target, caret)) {
+    clearGhost();
+    return;
+  }
+  const host = target.parentElement;
+  if (host && practiceGhost.parentElement !== host) {
+    host.appendChild(practiceGhost);
+  }
+  ghostInput = target;
+  ghostCaret = caret;
+  ghostText = completion;
+  ghostSnapshot = target.value;
+
+  practiceGhostPrefix.textContent = target.value.slice(0, caret);
+  practiceGhostSuffix.textContent = completion;
+  practiceGhost.classList.remove("hidden");
+  syncGhostScroll(target);
+
+  if (target !== practiceCode) {
+    const lineH = parseFloat(getComputedStyle(target).lineHeight) || 26;
+    const extraLines = (completion.match(/\n/g) || []).length;
+    if (extraLines > 0) {
+      target.style.height = "auto";
+      target.style.height = Math.max(76, target.scrollHeight + extraLines * lineH) + "px";
+    }
+  }
+}
+
+function acceptGhost(target) {
+  if (!ghostText || ghostInput !== target) return false;
+  const completion = ghostText;
+  const caret = target.selectionStart;
+  const val = target.value;
+  target.value = val.slice(0, caret) + completion + val.slice(target.selectionEnd);
+  const nextCaret = caret + completion.length;
+  target.focus();
+  target.setSelectionRange(nextCaret, nextCaret);
+
+  if (target === practiceCode) {
+    practiceDrafts[practiceLang] = target.value;
+  } else {
+    const card = target.closest(".nb-cell");
+    const cell = card && nbCells.find((c) => c.id === card.dataset.cellId);
+    if (cell) {
+      cell.code = target.value;
+      saveNbDraft();
+    }
+    autoResizeCell(target);
+  }
+  clearGhost();
+  hideSuggest();
+  return true;
+}
+
+function checkGhostCaret(target) {
+  if (!ghostText || ghostInput !== target) return;
+  if (target.selectionStart !== target.selectionEnd || target.selectionStart !== ghostCaret) {
+    clearGhost();
+  }
+}
+
+function scheduleGhost(target) {
+  clearGhost();
+  if (!target || !practiceHintsEnabled || target.readOnly) return;
+  if (target.selectionStart !== target.selectionEnd) return;
+
+  const caret = target.selectionStart;
+  const snapshot = target.value;
+  if (!canShowGhostAt(target, caret)) return;
+
+  const fullPrefix = getCodeContextBeforeCaret(target, caret);
+  if (fullPrefix.trim().length < 2) return;
+
+  const suffix = snapshot.slice(caret, caret + 1200);
+  const cellCode = target === practiceCode ? "" : snapshot;
+  const lang = practiceLang;
+
+  ghostTimer = setTimeout(async () => {
+    if (document.activeElement !== target) return;
+    if (target.value !== snapshot || target.selectionStart !== caret) return;
+
+    const controller = new AbortController();
+    ghostController = controller;
+    const headers = { "Content-Type": "application/json" };
+    if (appSession) headers.Authorization = "Bearer " + appSession;
+
+    try {
+      const res = await fetch(BACKEND_URL + "/api/complete", {
+        method: "POST",
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          language: lang,
+          prefix: fullPrefix,
+          suffix,
+          cell_code: cellCode,
+        }),
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const text = typeof data.completion === "string" ? data.completion.replace(/\r\n/g, "\n") : "";
+      if (!text.trim()) return;
+      if (ghostController !== controller) return;
+      if (document.activeElement !== target || target.value !== snapshot || target.selectionStart !== caret) return;
+      if (practiceLang !== lang || !practiceHintsEnabled) return;
+      renderGhost(target, caret, text);
+    } catch (_) {
+      // Aborted or offline: silently stay out of the way
+    } finally {
+      if (ghostController === controller) ghostController = null;
+    }
+  }, GHOST_DEBOUNCE_MS);
+}
+
+function handleGhostKeydown(e, target) {
+  if (!ghostText || ghostInput !== target) return false;
+  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    acceptGhost(target);
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    clearGhost();
+    return true;
+  }
+  return false;
+}
+
 practiceCode.addEventListener("focus", () => {
   activeSuggestInput = practiceCode;
 });
 practiceCode.addEventListener("input", () => {
   practiceDrafts[practiceLang] = practiceCode.value;
   updateSuggest(false, practiceCode);
+  scheduleGhost(practiceCode);
 });
 practiceCode.addEventListener("scroll", () => {
   if (suggestItems.length && activeSuggestInput === practiceCode) {
     positionSuggest(practiceCode.selectionStart, practiceCode);
   }
+  if (ghostInput === practiceCode && ghostText) syncGhostScroll(practiceCode);
 });
+practiceCode.addEventListener("mouseup", () => checkGhostCaret(practiceCode));
 practiceCode.addEventListener("blur", () => {
   setTimeout(() => {
     if (activeSuggestInput === practiceCode) hideSuggest();
+    if (ghostInput === practiceCode) clearGhost();
   }, 120);
 });
 practiceCode.addEventListener("paste", (e) => {
@@ -3527,10 +3727,17 @@ practiceCode.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     hideSuggest();
+    clearGhost();
     runPractice();
     return;
   }
-  handleSuggestKeydown(e, practiceCode);
+  if (handleSuggestKeydown(e, practiceCode)) return;
+  handleGhostKeydown(e, practiceCode);
+});
+practiceCode.addEventListener("keyup", (e) => {
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+    checkGhostCaret(practiceCode);
+  }
 });
 pythonModeBtns.forEach((btn) => {
   btn.onclick = () => setPythonMode(btn.dataset.pyMode);
@@ -3549,13 +3756,15 @@ if (practiceHintsToggle) {
   };
 }
 practiceDialog.addEventListener("cancel", (e) => {
-  if (suggestItems.length) {
+  if (suggestItems.length || ghostText) {
     e.preventDefault();
     hideSuggest();
+    clearGhost();
   }
 });
 practiceDialog.addEventListener("close", () => {
   hideSuggest();
+  clearGhost();
   stopPractice(practiceBusy);
 });
 document.addEventListener("keydown", (e) => {

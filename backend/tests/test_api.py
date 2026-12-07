@@ -98,6 +98,33 @@ check("thinking enabled",
 r = client.post("/api/chat", json={"messages": []})
 check("empty messages → 400", r.status_code == 400)
 
+# 6. Inline completion endpoint (/api/complete)
+r = client.post("/api/complete", json={"language": "python", "prefix": "   "})
+check("complete empty prefix → empty", r.status_code == 200 and r.json()["completion"] == "")
+
+complete_captured = {}
+
+
+def fake_complete_create(**kwargs):
+    complete_captured.update(kwargs)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="```python\n    return a + b\n```"))]
+    )
+
+
+backend.get_client = lambda: SimpleNamespace(
+    chat=SimpleNamespace(completions=SimpleNamespace(create=fake_complete_create)))
+
+r = client.post("/api/complete", json={
+    "language": "python",
+    "prefix": "def add(a, b):\n",
+    "suffix": "",
+    "cell_code": "def add(a, b):\n",
+})
+check("complete 200", r.status_code == 200)
+check("complete preserves indent & strips fences", r.json().get("completion") == "    return a + b", repr(r.json()))
+check("complete disables thinking", complete_captured.get("extra_body", {}).get("chat_template_kwargs", {}).get("enable_thinking") is False)
+
 print()
 failed = sum(1 for x in results if not x)
 print(f"{len(results) - failed}/{len(results)} checks passed")

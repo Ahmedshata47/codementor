@@ -466,6 +466,13 @@ class ChatRequest(BaseModel):
     messages: List[ChatMessage]
 
 
+class CompleteRequest(BaseModel):
+    language: str
+    prefix: str
+    suffix: str = ""
+    cell_code: str = ""
+
+
 @app.get("/")
 def root():
     return {"name": "CodeMentor API", "docs": "/docs", "health": "/api/health"}
@@ -482,6 +489,12 @@ def health():
 
 def _sse(payload: dict) -> str:
     return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+
+
+def _strip_fences(text: str) -> str:
+    text = re.sub(r"^\s*```[a-zA-Z0-9_+\-]*\r?\n", "", text)
+    text = re.sub(r"\r?\n```\s*$", "", text)
+    return text.replace("```", "")
 
 
 def _event_stream(client: OpenAI, messages: List[dict]) -> Iterator[str]:
@@ -531,6 +544,70 @@ def _event_stream(client: OpenAI, messages: List[dict]) -> Iterator[str]:
         if tail:
             yield _sse({"type": kind, "text": tail})
     yield _sse({"type": "done"})
+
+
+@app.post("/api/complete")
+def complete(req: CompleteRequest, request: Request):
+    if REQUIRE_AUTH and not _app_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to use the tutor.")
+
+    lang = (req.language or "python").strip().lower()
+    allowed = {"python", "dart", "flutter", "csharp"}
+    if lang not in allowed:
+        lang = "python"
+
+    prefix = (req.prefix or "")[-4000:]
+    suffix = (req.suffix or "")[:1200]
+    cell_code = (req.cell_code or "")[-1200:]
+    if not prefix.strip() and not cell_code.strip():
+        return {"completion": ""}
+
+    client = get_client()
+    system = (
+        "You are an inline code completion engine for a code editor. "
+        "Return ONLY the code to insert at the cursor. "
+        "No markdown, no backticks, no explanation. "
+        "Keep completion short (1-8 lines), continuation only."
+    )
+    user = (
+        f"Language: {lang}\n"
+        "Continue the code at <CURSOR>.\n"
+        "Return only the inserted code.\n\n"
+        "<PREFIX>\n"
+        f"{prefix}\n"
+        "</PREFIX>\n"
+        "<CURSOR>\n"
+        "<SUFFIX>\n"
+        f"{suffix}\n"
+        "</SUFFIX>\n"
+        "<CURRENT_CELL>\n"
+        f"{cell_code}\n"
+        "</CURRENT_CELL>"
+    )
+
+    try:
+        completion = client.chat.completions.create(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            temperature=0.2,
+            top_p=0.9,
+            max_tokens=120,
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+            stream=False,
+        )
+        text = ""
+        if completion.choices:
+            msg = completion.choices[0].message
+            text = (getattr(msg, "content", None) or "").rstrip()
+        text = _strip_fences(text).replace("\r\n", "\n").rstrip()
+        if len(text) > 800:
+            text = text[:800]
+        return {"completion": text}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Completion error: {exc}")
 
 
 @app.post("/api/chat")

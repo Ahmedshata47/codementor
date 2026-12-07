@@ -156,8 +156,11 @@
             <span class="pane-meta">editor</span>
           </div>
           <div class="pane-surface pane-surface-code">
-            <textarea id="practiceCode" class="practice-code" spellcheck="false"
-              autocapitalize="off" autocomplete="off" wrap="off" aria-label="Your code"></textarea>
+            <div class="practice-code-wrap">
+              <pre id="practiceGhost" class="practice-ghost hidden" aria-hidden="true"><span id="practiceGhostInner" class="ghost-inner"><span id="practiceGhostPrefix" class="ghost-prefix"></span><span id="practiceGhostSuffix" class="ghost-suffix"></span></span></pre>
+              <textarea id="practiceCode" class="practice-code" spellcheck="false"
+                autocapitalize="off" autocomplete="off" wrap="off" aria-label="Your code"></textarea>
+            </div>
             <div id="practiceSuggest" class="practice-suggest hidden" role="listbox" aria-label="Built-in function suggestions"></div>
           </div>
         </div>

@@ -1025,7 +1025,23 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   border-top: 1px solid rgba(140, 180, 255, 0.08); margin-top: 3px;
 }
 .practice-label { color: #d5e3f3; font-size: 0.73rem; font-weight: 700; letter-spacing: 0.01em; }
+.practice-code-wrap {
+  position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden;
+}
+.practice-ghost {
+  position: absolute; inset: 0; z-index: 1; margin: 0;
+  padding: 14px 16px; border: 0;
+  pointer-events: none; overflow: hidden; white-space: pre; tab-size: 4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.95rem; line-height: 1.72;
+}
+.practice-ghost.hidden { display: none; }
+.nb-editor-wrap .practice-ghost { padding: 12px 16px; }
+.ghost-inner { display: inline-block; min-width: 100%; will-change: transform; }
+.ghost-prefix { color: transparent; }
+.ghost-suffix { color: rgba(151, 169, 192, 0.52); }
 .practice-code {
+  position: relative; z-index: 2;
   flex: 1; width: 100%; min-height: 0; max-height: none; resize: none; white-space: pre; tab-size: 4;
   padding: 14px 16px; border: 0; border-radius: 0; background: transparent; color: #dceaff;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95rem; line-height: 1.72;
@@ -1154,6 +1170,7 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .nb-cell.is-running .nb-prompt { color: #ffd58a; }
 .nb-editor-wrap { position: relative; min-width: 0; border-left: 1px solid rgba(140,180,255,0.08); background: #0b1624; }
 .nb-cell-code {
+  position: relative; z-index: 2;
   display: block; width: 100%; min-height: 56px; resize: none; white-space: pre; tab-size: 4;
   padding: 12px 16px; border: 0; background: transparent; color: #e7f0fb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95rem; line-height: 1.72;
