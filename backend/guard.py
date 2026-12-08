@@ -29,7 +29,8 @@ class CodeFenceFilter:
 
     def __init__(self) -> None:
         self._buf = ""          # text seen so far on the current (unterminated) line
-        self._in_fence = False  # currently inside a ``` block
+        self._in_fence = False  # currently inside a ``` or ~~~ block
+        self._fence_marker = FENCE
 
     def feed(self, text: str) -> str:
         """Consume a chunk of streamed text; return the part safe to emit now."""
@@ -45,24 +46,43 @@ class CodeFenceFilter:
         tail, self._buf = self._buf, ""
         if self._in_fence:
             # Unterminated fence: everything still buffered belongs to it.
+            self._in_fence = False
             return PLACEHOLDER
         if FENCE in tail:
             # Stream ended mid-fence-opener (e.g. "Here: ```py" with no newline).
             head, _, _rest = tail.partition(FENCE)
             return head + PLACEHOLDER
+        if tail.lstrip().startswith("~~~"):
+            return PLACEHOLDER
         return tail
 
     def _handle_line(self, line: str) -> str:
-        idx = line.find(FENCE)
-        if idx == -1:
-            return "" if self._in_fence else line
-        before, rest = line[:idx], line[idx + len(FENCE):]
-        if self._in_fence:
-            self._in_fence = False
-            again = rest.find(FENCE)  # one-liner like ```x``` → re-open
-            if again != -1:
+        # Support line-start tilde fences (~~~) as well as inline/line-start ``` fences.
+        if not self._in_fence and line.lstrip().startswith("~~~"):
+            self._in_fence = True
+            self._fence_marker = "~~~"
+            return ""
+        if self._in_fence and self._fence_marker == "~~~":
+            if line.lstrip().startswith("~~~"):
+                self._in_fence = False
+                self._fence_marker = FENCE
+                return PLACEHOLDER
+            return ""
+
+        out: list[str] = []
+        pos = 0
+        while True:
+            idx = line.find(FENCE, pos)
+            if idx == -1:
+                if not self._in_fence:
+                    out.append(line[pos:])
+                break
+            if self._in_fence:
+                self._in_fence = False
+                out.append(PLACEHOLDER)
+            else:
+                out.append(line[pos:idx])
                 self._in_fence = True
-                return PLACEHOLDER + rest[:again]
-            return PLACEHOLDER + rest
-        self._in_fence = True
-        return before  # language tag and everything after is inside the block
+                self._fence_marker = FENCE
+            pos = idx + len(FENCE)
+        return "".join(out)

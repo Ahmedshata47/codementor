@@ -2,7 +2,7 @@
 
 Official programming coaching platform for the **IEEE Computer Society MNU Student Chapter**.
 
-CodeMentor helps students think through programming problems, learn the right built-in tools, and practice coding in a guided environment ? without giving full code solutions.
+CodeMentor helps students think through programming problems, learn the right built-in tools, and practice coding in a guided environment — without giving full code solutions.
 
 ![CodeMentor home](docs/screenshots/02-home.png)
 
@@ -16,7 +16,7 @@ CodeMentor helps students think through programming problems, learn the right bu
 - **GitHub export** for pushing practice files.
 - **Responsive IEEE CS MNU branded UI** for desktop and mobile.
 
-Powered by NVIDIA NIM (`nvidia/nemotron-3-super-49b-v1` backend-configurable), deployed with **FastAPI on Render** (backend) and a static frontend on **Vercel**.
+Powered by NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b` backend-configurable), deployed with **FastAPI on Render** (backend) and a static frontend on **Vercel**.
 
 ## How the "never any code" promise is enforced (3 layers)
 
@@ -101,11 +101,10 @@ git push -u origin main
 
 ## Step 4 — Point the frontend at your backend
 
-In `frontend/app.js`, edit the first config line:
+In `frontend/app.js`, update `DEFAULT_BACKEND_URL` to your Render URL:
 
 ```js
-const BACKEND_URL =
-  new URLSearchParams(location.search).get("api") || "https://codementor-api.onrender.com";
+const DEFAULT_BACKEND_URL = "https://codementor-api.onrender.com";
 ```
 
 Commit and push:
@@ -171,9 +170,10 @@ cd frontend
 python -m http.server 5500
 ```
 
-The frontend defaults to `http://localhost:8000`, which the backend's CORS
-`*` default accepts. You can also point it anywhere with
-`http://localhost:5500/?api=https://your-render-url`.
+By default the frontend points at the hosted Render URL (`DEFAULT_BACKEND_URL`
+in `frontend/app.js`). On `localhost` / `127.0.0.1` only, you can override the
+backend per visit with `http://localhost:5500/?api=http://localhost:8000`
+(this override is ignored on deployed origins for security).
 
 **Without an API key** — try the UI against a canned response that includes a
 real fenced code block, so you can watch the filter strip it:

@@ -245,7 +245,7 @@ function setInteractiveStdin(pyodide, sab) {
       Atomics.store(header, 0, 1);
       while (true) {
         if (Atomics.load(header, 0) === 2) {
-          const length = Atomics.load(header, 1);
+          const length = Math.max(0, Math.min(Atomics.load(header, 1), payload.length));
           let n = 0;
           if (length > 0) {
             n = Math.min(length, buf.length);
@@ -290,26 +290,30 @@ self.onmessage = async (event) => {
       pyodide.globals.set("__codementor_expr", ex);
       pyodide.globals.set("__codementor_prefix", q);
       const items = await pyodide.runPythonAsync(`
-import inspect, builtins, keyword, sys, importlib
+import inspect, builtins, keyword, sys, importlib, re
 __cm_items = []
 __cm_q = __codementor_prefix
 __cm_expr = __codementor_expr
 __cm_obj = None
-if __cm_expr:
-    try:
-        __cm_obj = eval(__cm_expr, {"__builtins__": builtins}, __codementor_nb_ns)
-    except Exception:
-        __cm_obj = None
-    if __cm_obj is None and __cm_expr.isidentifier():
+if __cm_expr and re.match(r"^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$", __cm_expr):
+    __cm_parts = __cm_expr.split(".")
+    __cm_head = __cm_parts[0]
+    __cm_cur = __codementor_nb_ns.get(__cm_head)
+    if __cm_cur is None:
+        __cm_cur = getattr(builtins, __cm_head, None)
+    if __cm_cur is None:
         try:
-            __cm_obj = __codementor_nb_ns.get(__cm_expr)
+            __cm_cur = importlib.import_module(__cm_head)
         except Exception:
-            __cm_obj = None
-        if __cm_obj is None:
-            try:
-                __cm_obj = importlib.import_module(__cm_expr)
-            except Exception:
-                __cm_obj = None
+            __cm_cur = None
+    for __cm_attr in __cm_parts[1:]:
+        if __cm_cur is None:
+            break
+        try:
+            __cm_cur = getattr(__cm_cur, __cm_attr)
+        except Exception:
+            __cm_cur = None
+    __cm_obj = __cm_cur
 else:
     __cm_obj = None
 

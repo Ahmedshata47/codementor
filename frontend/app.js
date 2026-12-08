@@ -2,11 +2,22 @@
    Streams Server-Sent Events from the FastAPI backend deployed on Render. */
 
 // ── CONFIG ────────────────────────────────────────────────────────────────
-// After deploying the backend on Render, replace the localhost URL with your
-// Render URL, e.g. "https://codementor-api.onrender.com".
-// Tip: you can also override it per visit with  ?api=https://your-render-url
-const BACKEND_URL =
-  new URLSearchParams(location.search).get("api") || "https://codementor-api-2ors.onrender.com";
+const DEFAULT_BACKEND_URL = "https://codementor-api-2ors.onrender.com";
+const BACKEND_URL = (() => {
+  const isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (isLocal) {
+    const override = new URLSearchParams(location.search).get("api");
+    if (override) {
+      try {
+        const parsed = new URL(override, location.origin);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+        }
+      } catch (_) {}
+    }
+  }
+  return DEFAULT_BACKEND_URL;
+})();
 
 const STORAGE_KEY = "codementor_conversations_v1";
 const ACTIVE_KEY = "codementor_active";
@@ -127,7 +138,7 @@ let ghLogin = "";
 try {
   ghSession = sessionStorage.getItem(GH_SESSION_KEY);
 } catch (_) {}
-let authConfig = { google_client_id: "", require_auth: false };
+let authConfig = { google_client_id: "", google_nonce: "", require_auth: false, github_private_supported: false };
 let appSession = null;
 try {
   appSession = localStorage.getItem(APP_SESSION_KEY);
@@ -208,6 +219,7 @@ const chatTitle = document.getElementById("chatTitle");
 const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
+const practiceIntro = document.getElementById("practiceIntro");
 const practiceCode = document.getElementById("practiceCode");
 const practicePkgLog = document.getElementById("practicePkgLog");
 const practiceOutput = document.getElementById("practiceOutput");
@@ -1418,7 +1430,9 @@ function stopPractice(showMessage) {
 }
 
 function ghHeaders() {
-  return { Authorization: "Bearer " + ghSession, "Content-Type": "application/json" };
+  const headers = { Authorization: "Bearer " + ghSession, "Content-Type": "application/json" };
+  if (appSession) headers["X-App-Session"] = appSession;
+  return headers;
 }
 
 function ghClearSession() {
@@ -1618,8 +1632,7 @@ function connectGh() {
 
 function practiceGhPath(lang, fileName) {
   const folder = lang === "flutter" ? "practice/lib" : "practice";
-  const fallback = isNotebookActive() ? "notebook.ipynb" : (lang === "python" ? "main.py" : "main.dart");
-  return folder + "/" + (fileName || fallback);
+  return folder + "/" + (fileName || ghDefaultFileName(lang));
 }
 
 function ghFileStorageKey(lang) {
@@ -1633,12 +1646,13 @@ function ghDefaultFileName(lang) {
   } catch (_) {}
   if (last) return last;
   if (lang === "python") return isNotebookActive() ? "notebook.ipynb" : "main.py";
+  if (lang === "csharp") return "Program.cs";
   return "main.dart";
 }
 
 function ghCleanFileName(raw, lang) {
   const isNb = lang === "python" && isNotebookActive();
-  const ext = isNb ? ".ipynb" : (lang === "python" ? ".py" : ".dart");
+  const ext = isNb ? ".ipynb" : (lang === "python" ? ".py" : (lang === "csharp" ? ".cs" : ".dart"));
   let name = String(raw || "")
     .trim()
     .replace(/\\/g, "/")
@@ -1694,11 +1708,13 @@ async function pushGh() {
   } catch (_) {}
   const content = currentPracticeCode(fileName);
 
-  let isPrivate = true;
+  let isPrivate = false;
   let repoExists = false;
   try {
+    const repoHeaders = { Authorization: "Bearer " + ghSession };
+    if (appSession) repoHeaders["X-App-Session"] = appSession;
     const checkRes = await fetch(BACKEND_URL + "/github/repo?name=" + encodeURIComponent(repo), {
-      headers: { Authorization: "Bearer " + ghSession },
+      headers: repoHeaders,
     });
     const checkData = await checkRes.json().catch(() => ({}));
     if (checkRes.status === 401) {
@@ -1710,19 +1726,17 @@ async function pushGh() {
     if (checkRes.ok && checkData.exists) {
       repoExists = true;
       isPrivate = !!checkData.private;
-    } else if (checkRes.ok) {
-      isPrivate = window.confirm(
-        'Create "' + repo + '" as a private repository? (Cancel = public)'
-      );
-    } else {
+    } else if (authConfig.github_private_supported) {
       isPrivate = window.confirm(
         'Create "' + repo + '" as a private repository? (Cancel = public)'
       );
     }
   } catch (_) {
-    isPrivate = window.confirm(
-      'Create "' + repo + '" as a private repository? (Cancel = public)'
-    );
+    if (authConfig.github_private_supported) {
+      isPrivate = window.confirm(
+        'Create "' + repo + '" as a private repository? (Cancel = public)'
+      );
+    }
   }
 
   const message =
@@ -1819,12 +1833,14 @@ function renderGoogleButton() {
     showLoginError("Could not load Google sign-in.");
     return;
   }
-  window.google.accounts.id.initialize({
+  const gsiConfig = {
     client_id: authConfig.google_client_id,
     callback: onGoogleCredential,
     ux_mode: "redirect",
     login_uri: BACKEND_URL + "/api/auth/google/callback",
-  });
+  };
+  if (authConfig.google_nonce) gsiConfig.nonce = authConfig.google_nonce;
+  window.google.accounts.id.initialize(gsiConfig);
   window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
     theme: "filled_black",
     size: "large",
@@ -1864,7 +1880,10 @@ async function onGoogleCredential(response) {
     const res = await fetch(BACKEND_URL + "/api/auth/google", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credential: response.credential }),
+      body: JSON.stringify({
+        credential: response.credential,
+        nonce: authConfig.google_nonce || "",
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "Sign-in failed.");
@@ -1898,7 +1917,6 @@ function handleAuthReturn() {
   }
   updateSignInUi();
   if (error) showLoginError(error);
-  if (sid) initAuth();
   return true;
 }
 
@@ -2434,8 +2452,39 @@ async function streamAssistant(convo) {
     parts.status.hidden = true;
   };
 
+  let renderRaf = 0;
+  let dirtyContent = false;
+  let dirtyReasoning = false;
+  const flushRender = (withCursor) => {
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    if (dirtyReasoning) {
+      parts.details.hidden = false;
+      parts.details.open = true;
+      parts.thinkBody.textContent = reasoning;
+      parts.thinkBody.scrollTop = parts.thinkBody.scrollHeight;
+      dirtyReasoning = false;
+    }
+    if (dirtyContent) {
+      parts.body.innerHTML = renderMarkdown(content) + (withCursor ? '<span class="cursor"></span>' : "");
+      dirtyContent = false;
+    }
+    scrollBottom();
+  };
+  const scheduleRender = () => {
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => flushRender(true));
+  };
+
   const finalize = () => {
     stopWake();
+    if (!aborted) flushRender(false);
+    else if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
     parts.bubble.classList.remove("streaming");
     const cur = parts.body.querySelector(".cursor");
     if (cur) cur.remove();
@@ -2485,24 +2534,19 @@ async function streamAssistant(convo) {
       stopWake();
       if (ev.type === "reasoning") {
         reasoning += ev.text;
-        parts.details.hidden = false;
-        parts.details.open = true;
-        parts.thinkBody.textContent = reasoning;
-        parts.thinkBody.scrollTop = parts.thinkBody.scrollHeight;
-        scrollBottom();
+        dirtyReasoning = true;
+        scheduleRender();
       } else if (ev.type === "content") {
         content += ev.text;
-        parts.body.innerHTML = renderMarkdown(content) + '<span class="cursor"></span>';
-        scrollBottom();
+        dirtyContent = true;
+        scheduleRender();
       } else if (ev.type === "error") {
         appendError(parts, ev.message, () => retryConversation(convoId));
       }
     };
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
+    const drainFrames = (flushTail) => {
+      buf = buf.replace(/\r\n/g, "\n");
       let idx;
       while ((idx = buf.indexOf("\n\n")) !== -1) {
         const frame = buf.slice(0, idx);
@@ -2510,6 +2554,21 @@ async function streamAssistant(convo) {
         if (!frame.startsWith("data:")) continue;
         try { handleEvent(JSON.parse(frame.slice(5))); } catch (_) {}
       }
+      if (flushTail && buf.trim().startsWith("data:")) {
+        try { handleEvent(JSON.parse(buf.trim().slice(5))); } catch (_) {}
+        buf = "";
+      }
+    };
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buf += decoder.decode();
+        drainFrames(true);
+        break;
+      }
+      buf += decoder.decode(value, { stream: true });
+      drainFrames(false);
     }
   } catch (err) {
     stopWake();
@@ -3983,7 +4042,7 @@ applyPracticeLangChrome(practiceLang);
 syncHintsToggle();
 syncGhostRulesUi();
 restore();
-initAuth();
 handleAuthReturn();
+initAuth();
 if (!handleGhReturn()) refreshGhUser();
 autoResize();

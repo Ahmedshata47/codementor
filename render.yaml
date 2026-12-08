@@ -6,14 +6,14 @@ services:
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips=*
     healthCheckPath: /api/health
     plan: free
     envVars:
       - key: NVIDIA_API_KEY
         sync: false # Render will prompt you to type it in the dashboard (kept secret)
       - key: ALLOWED_ORIGINS
-        value: "*" # After deploying the frontend, replace with e.g. https://your-app.vercel.app
+        sync: false # Set to your Vercel frontend URL, e.g. https://your-app.vercel.app
       - key: MODEL
         value: nvidia/nemotron-3.5-lightning-30b-a3b
       - key: GITHUB_CLIENT_ID

@@ -99,11 +99,11 @@ results.append(check(
     want_absent=["leak"],
 ))
 
-# 8. One-line fenced snippet collapses to the placeholder
+# 8. One-line fenced snippet collapses to the placeholder AND preserves trailing prose
 results.append(check(
     "one-line fence",
     run(["Use this: ```print(1)``` ok?\n"]),
-    want_contains=["Use this:", "removed a code block"],
+    want_contains=["Use this:", "removed a code block", "ok?"],
     want_absent=["print(1)"],
 ))
 
@@ -120,6 +120,22 @@ results.append(check(
     run(["I could solve it with:\n```py\nnums[::-1]\n```\nbut I must describe it instead."]),
     want_contains=["removed a code block", "describe it instead"],
     want_absent=["nums[::-1]"],
+))
+
+# 11. Tilde-fenced blocks (~~~) are stripped too
+results.append(check(
+    "tilde fence stripped",
+    run(["Before\n~~~python\nprint('secret')\n~~~\nAfter\n"]),
+    want_contains=["Before", "removed a code block", "After"],
+    want_absent=["print", "secret", "~~~"],
+))
+
+# 12. Multiple one-line fences on the same line both collapse cleanly
+results.append(check(
+    "multiple one-line fences",
+    run(["A ```x=1``` middle ```y=2``` end\n"]),
+    want_contains=["A ", "middle", "end", "removed a code block"],
+    want_absent=["x=1", "y=2"],
 ))
 
 print()

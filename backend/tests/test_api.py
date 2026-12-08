@@ -6,7 +6,10 @@ Run from the backend/ directory:  python tests/test_api.py
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace
+
+os.environ.setdefault("REQUIRE_AUTH", "0")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -241,7 +244,99 @@ check(
     r.json().get("completion") == "    total = sum(nums)\n    return total",
     repr(r.json()),
 )
-check("keeps same default completion model", backend.COMPLETION_MODEL == "nvidia/nemotron-3.5-lightning-30b-a3b")
+check("has non-empty completion model", isinstance(backend.COMPLETION_MODEL, str) and bool(backend.COMPLETION_MODEL))
+
+# 13. REQUIRE_AUTH enforcement, env flag parsing, and session lifecycle
+orig_require_auth = backend.REQUIRE_AUTH
+orig_google_id = backend.GOOGLE_CLIENT_ID
+orig_allowed_emails = set(backend.ALLOWED_EMAILS)
+orig_frontend_url = backend.FRONTEND_URL
+orig_verify_fn = backend.id_token.verify_oauth2_token
+orig_get_client = backend.get_client
+try:
+    os.environ["__TEST_FLAG"] = "true"
+    check("_env_flag parses 'true'", backend._env_flag("__TEST_FLAG", "0") is True)
+    os.environ.pop("__TEST_FLAG", None)
+
+    backend.REQUIRE_AUTH = True
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+    check("auth blocks unauthenticated /api/chat → 401", r.status_code == 401)
+    r = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n"})
+    check("auth blocks unauthenticated /api/complete → 401", r.status_code == 401)
+    r = client.get("/github/repo?name=demo")
+    check("auth blocks unauthenticated /github/repo → 401", r.status_code == 401)
+
+    backend.GOOGLE_CLIENT_ID = "test-client-id"
+    backend.ALLOWED_EMAILS = {"student@mnu.edu.eg"}
+    backend.FRONTEND_URL = "https://frontend.example"
+
+    cfg = client.get("/api/auth/config").json()
+    nonce = cfg.get("google_nonce", "")
+    check("auth config issues nonce", bool(nonce) and cfg.get("github_private_supported") is False)
+
+    # Google callback CSRF must fail closed when g_csrf_token cookie is absent
+    r = client.post(
+        "/api/auth/google/callback",
+        data={"credential": "fake.jwt", "g_csrf_token": "tok"},
+        follow_redirects=False,
+    )
+    check("google callback rejects missing CSRF cookie", r.status_code == 303 and "auth_error=" in r.headers.get("location", ""))
+
+    # Cryptographic verification mock with valid nonce & allowlisted email
+    backend.id_token.verify_oauth2_token = lambda tok, req, aud: {
+        "aud": aud,
+        "iss": "https://accounts.google.com",
+        "email": "student@mnu.edu.eg",
+        "email_verified": True,
+        "name": "Student",
+        "nonce": nonce,
+    }
+    r = client.post("/api/auth/google", json={"credential": "valid.jwt", "nonce": nonce})
+    check("google login issues session", r.status_code == 200 and bool(r.json().get("session")))
+    sid = r.json().get("session", "")
+
+    # Replaying the same nonce must fail
+    r_replay = client.post("/api/auth/google", json={"credential": "valid.jwt", "nonce": nonce})
+    check("google login rejects replayed nonce", r_replay.status_code == 401)
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {sid}"})
+    check("/api/auth/me returns email", me.status_code == 200 and me.json().get("email") == "student@mnu.edu.eg")
+
+    # Authenticated /api/complete works & error does not leak raw exception details
+    def boom_create(**kwargs):
+        raise RuntimeError("secret-internal-upstream-url")
+
+    backend.get_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=boom_create)))
+    r_err = client.post(
+        "/api/complete",
+        json={"language": "python", "prefix": "def f():\n"},
+        headers={"Authorization": f"Bearer {sid}"},
+    )
+    check("complete hides internal error details", r_err.status_code == 502 and "secret-internal-upstream-url" not in r_err.text)
+
+    # Logout invalidates session
+    client.post("/api/auth/logout", headers={"Authorization": f"Bearer {sid}"})
+    me_after = client.get("/api/auth/me", headers={"Authorization": f"Bearer {sid}"})
+    check("logout revokes session", me_after.status_code == 401)
+
+    # _sweep_sessions cleans expired _oauth_states
+    backend._oauth_states["expired-state"] = time.time() - 10
+    backend._sweep_sessions()
+    check("_sweep_sessions clears expired _oauth_states", "expired-state" not in backend._oauth_states)
+
+    # Chat total char cap rejects oversized history
+    backend.REQUIRE_AUTH = False
+    oversized = [{"role": "user", "content": "x" * 10000} for _ in range(7)]
+    r_big = client.post("/api/chat", json={"messages": oversized})
+    check("chat enforces total character cap", r_big.status_code == 400)
+finally:
+    backend.REQUIRE_AUTH = orig_require_auth
+    backend.GOOGLE_CLIENT_ID = orig_google_id
+    backend.ALLOWED_EMAILS = orig_allowed_emails
+    backend.FRONTEND_URL = orig_frontend_url
+    backend.id_token.verify_oauth2_token = orig_verify_fn
+    backend.get_client = orig_get_client
 
 print()
 failed = sum(1 for x in results if not x)

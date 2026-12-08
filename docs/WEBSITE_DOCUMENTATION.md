@@ -17,7 +17,7 @@ The website combines:
 **What this page does**
 - Welcomes users with IEEE CS MNU branding.
 - Uses Google sign-in for access.
-- Shows **?Welcome?** for first-time visitors and **?Welcome back?** for returning users on the same browser.
+- Shows **“Welcome”** for first-time visitors and **“Welcome back”** for returning users on the same browser.
 - Restricts access to approved chapter emails (allowlist). Unauthorized accounts see a clear access message.
 
 ---
@@ -26,8 +26,8 @@ The website combines:
 ![CodeMentor home page](screenshots/02-home.png)
 
 **What this page does**
-- Introduces CodeMentor as a coaching platform (?Code like a thinker?).
-- Explains the rule: coaching, logic, and built-ins only ? no full code answers.
+- Introduces CodeMentor as a coaching platform (“Code like a thinker”).
+- Explains the rule: coaching, logic, and built-ins only — no full code answers.
 - Provides starter prompts to help students begin quickly.
 - Includes chat history, a new-chat action, and the Code Practice entry point.
 - Shows the signed-in user and sign-out control in the top bar.
@@ -48,7 +48,7 @@ The website combines:
 - Responses stream live, and the interface supports normal chat actions (new chat, history, retry/stop during generation).
 
 **Example shown**
-- Prompt: ?How can I check if a number is prime in Python??
+- Prompt: “How can I check if a number is prime in Python?”
 - Response: explains input/output, edge cases, a divisor plan, and relevant built-ins such as `range()` and `math.isqrt()`.
 
 ---
@@ -117,4 +117,4 @@ The website combines:
 5. User can connect GitHub and push practice work to a repository.
 
 ## Credits
-Built by **Ahmed Shata ? Head of AI at IEEE CS**.
+Built by **Ahmed Shata — Head of AI at IEEE CS**.
