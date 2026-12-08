@@ -923,6 +923,11 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 }
 .practice-gh { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .practice-gh-btn { display: inline-flex; align-items: center; gap: 8px; }
+.practice-ask-btn { border-color: rgba(10, 124, 255, 0.28); color: #cfe8ff; background: rgba(10, 124, 255, 0.1); }
+.practice-ask-btn:hover { background: rgba(10, 124, 255, 0.18); }
+.practice-include-output { display: inline-flex; align-items: center; gap: 8px; color: #9fb4d9; font-size: 12px; user-select: none; }
+.practice-include-output-top { margin-left: 4px; }
+.practice-include-output input { accent-color: #0a7cff; }
 .practice-gh-btn.hidden { display: none; }
 .practice-hints-btn {
   display: inline-flex; align-items: center; gap: 7px;

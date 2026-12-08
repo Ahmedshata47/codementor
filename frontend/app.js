@@ -220,6 +220,8 @@ const chatTitle = document.getElementById("chatTitle");
 const practiceDialog = document.getElementById("practiceDialog");
 const practiceOpen = document.getElementById("practiceOpen");
 const practiceClose = document.getElementById("practiceClose");
+const practiceAskTutor = document.getElementById("practiceAskTutor");
+const practiceIncludeOutput = document.getElementById("practiceIncludeOutput");
 const practiceIntro = document.getElementById("practiceIntro");
 const practiceCode = document.getElementById("practiceCode");
 const practicePkgLog = document.getElementById("practicePkgLog");
@@ -1570,6 +1572,60 @@ function currentPracticeCode(fileName = "") {
   return practiceCode.value;
 }
 
+function truncateForChat(text, max) {
+  const s = String(text || "");
+  if (s.length <= max) return s;
+  return s.slice(0, max) + "\n...[truncated]";
+}
+
+function practiceOutputText() {
+  if (isNotebookActive()) {
+    const parts = [];
+    nbCells.forEach((cell, i) => {
+      const out = String(cell.text || "").trim();
+      const imgs = Array.isArray(cell.images) ? cell.images.length : 0;
+      if (!out && !imgs) return;
+      let block = "Cell " + (i + 1) + (cell.exec ? " [In " + cell.exec + "]" : "") + ":";
+      if (out) block += "\n" + out;
+      if (imgs) block += "\n[" + imgs + " plot image(s) produced]";
+      parts.push(block);
+    });
+    return parts.join("\n\n");
+  }
+  return String(practiceOutput ? practiceOutput.textContent : "");
+}
+
+function askTutorFromPractice() {
+  const code = isNotebookActive()
+    ? nbCells.map((c, i) => "# Cell " + (i + 1) + "\n" + String(c.code || "")).join("\n\n").trim()
+    : String(currentPracticeCode() || "").trim();
+  if (!code) {
+    setPracticeState("Nothing to send", "error");
+    return;
+  }
+  const lang = practiceLangLabel(practiceLang);
+  const includeOut = !practiceIncludeOutput || practiceIncludeOutput.checked;
+  const out = includeOut ? String(practiceOutputText() || "").trim() : "";
+  const state = isNotebookActive()
+    ? (notebookState ? notebookState.textContent.trim() : "")
+    : (practiceState ? practiceState.textContent.trim() : "");
+
+  let msg = "I'm working on this " + lang + " code in the CodeMentor practice lab. Please coach me on it (no full solution).\n\n";
+  msg += "Code (" + lang + "):\n`\n" + truncateForChat(code, 4000) + "\n`\n";
+  if (includeOut && out) {
+    msg += "\nOutput" + (state ? " (" + state + ")" : "") + ":\n`\n" + truncateForChat(out, 2000) + "\n`\n";
+  } else if (state) {
+    msg += "\nStatus: " + state + "\n";
+  }
+  msg += "\nWhat should I check or improve next?";
+
+  input.value = msg;
+  autoResize();
+  if (practiceDialog && practiceDialog.open) practiceDialog.close();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 function ghSavePendingPractice() {
   const payload = {
     lang: practiceLang,
@@ -2714,6 +2770,7 @@ sidebarToggle.onclick = () => {
 scrim.onclick = closeSidebar;
 practiceOpen.onclick = openPractice;
 practiceClose.onclick = () => practiceDialog.close();
+if (practiceAskTutor) practiceAskTutor.onclick = askTutorFromPractice;
 practiceRun.onclick = runPractice;
 practiceReset.onclick = resetPractice;
 practiceStop.onclick = () => stopPractice(true);
