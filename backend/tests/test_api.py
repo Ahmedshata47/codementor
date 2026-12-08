@@ -253,6 +253,8 @@ orig_allowed_emails = set(backend.ALLOWED_EMAILS)
 orig_frontend_url = backend.FRONTEND_URL
 orig_verify_fn = backend.id_token.verify_oauth2_token
 orig_get_client = backend.get_client
+orig_get_groq_client = backend.get_groq_client
+orig_groq_key = os.environ.get("GROQ_API_KEY")
 try:
     os.environ["__TEST_FLAG"] = "true"
     check("_env_flag parses 'true'", backend._env_flag("__TEST_FLAG", "0") is True)
@@ -355,6 +357,51 @@ try:
     oversized = [{"role": "user", "content": "x" * 10000} for _ in range(7)]
     r_big = client.post("/api/chat", json={"messages": oversized})
     check("chat enforces total character cap", r_big.status_code == 400)
+
+    # 14. Completion model switcher (NVIDIA default vs Groq models + validation)
+    r_bad_model = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n", "model": "evil/model"})
+    check("complete rejects unsupported model → 400", r_bad_model.status_code == 400)
+
+    os.environ.pop("GROQ_API_KEY", None)
+    backend._groq_client = None
+    r_no_groq = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n", "model": "qwen/qwen3.8-27b"})
+    check("missing GROQ_API_KEY → 500 mentioning GROQ_API_KEY", r_no_groq.status_code == 500 and "GROQ_API_KEY" in r_no_groq.text)
+
+    groq_captured = {}
+
+    def fake_groq_create(**kwargs):
+        groq_captured.clear()
+        groq_captured.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="    return 1"))])
+
+    backend.get_groq_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_groq_create)))
+
+    r_qwen = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n", "model": "qwen/qwen3.8-27b"})
+    check(
+        "groq qwen3.8-27b routes to groq with reasoning_effort=none and <=4 stops",
+        r_qwen.status_code == 200
+        and r_qwen.json().get("completion") == "    return 1"
+        and groq_captured.get("model") == "qwen/qwen3.8-27b"
+        and groq_captured.get("reasoning_effort") == "none"
+        and len(groq_captured.get("stop", [])) <= 4
+        and "extra_body" not in groq_captured,
+        repr(groq_captured),
+    )
+
+    r_oss = client.post("/api/complete", json={"language": "python", "prefix": "# next line\n", "model": "openai/gpt-oss-20b"})
+    check(
+        "groq gpt-oss-20b uses reasoning_effort=low and <=4 stops",
+        r_oss.status_code == 200
+        and groq_captured.get("model") == "openai/gpt-oss-20b"
+        and groq_captured.get("reasoning_effort") == "low"
+        and groq_captured.get("max_completion_tokens") == 512
+        and len(groq_captured.get("stop", [])) <= 4,
+        repr(groq_captured),
+    )
+
+    r_oss120 = client.post("/api/complete", json={"language": "python", "prefix": "def g():\n", "model": "openai/gpt-oss-120b"})
+    check("groq gpt-oss-120b accepted", r_oss120.status_code == 200 and groq_captured.get("model") == "openai/gpt-oss-120b")
 finally:
     backend.REQUIRE_AUTH = orig_require_auth
     backend.GOOGLE_CLIENT_ID = orig_google_id
@@ -362,6 +409,11 @@ finally:
     backend.FRONTEND_URL = orig_frontend_url
     backend.id_token.verify_oauth2_token = orig_verify_fn
     backend.get_client = orig_get_client
+    backend.get_groq_client = orig_get_groq_client
+    if orig_groq_key is None:
+        os.environ.pop("GROQ_API_KEY", None)
+    else:
+        os.environ["GROQ_API_KEY"] = orig_groq_key
 
 print()
 failed = sum(1 for x in results if not x)

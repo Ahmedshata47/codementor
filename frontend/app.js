@@ -29,7 +29,14 @@ const GH_FILE_KEY = "codementor_gh_file_";
 const APP_SESSION_KEY = "codementor_app_session";
 const PRACTICE_HINTS_KEY = "codementor_practice_hints";
 const GHOST_MODE_KEY = "codementor_ghost_mode";
+const GHOST_MODEL_KEY = "codementor_ghost_model";
 const GHOST_RULES_KEY = "codementor_ghost_rules";
+const GHOST_MODELS = new Set([
+  "default",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
+]);
 const PYTHON_MODE_KEY = "codementor_python_mode";
 const NB_DRAFT_KEY = "codementor_nb_draft_v1";
 const PISTON_URL = window.CODEMENTOR_PISTON_URL || "";
@@ -139,7 +146,7 @@ let ghPushing = false;
 try {
   ghSession = sessionStorage.getItem(GH_SESSION_KEY);
 } catch (_) {}
-let authConfig = { google_client_id: "", google_nonce: "", require_auth: false, github_private_supported: false };
+let authConfig = { google_client_id: "", google_nonce: "", require_auth: false, github_private_supported: false, groq_configured: false };
 let appSession = null;
 try {
   appSession = localStorage.getItem(APP_SESSION_KEY);
@@ -253,9 +260,11 @@ const practicePush = document.getElementById("practicePush");
 const practiceHintsToggle = document.getElementById("practiceHintsToggle");
 const practiceRulesBtn = document.getElementById("practiceRulesBtn");
 const practiceRulesPanel = document.getElementById("practiceRulesPanel");
+const ghostModelSelect = document.getElementById("ghostModelSelect");
 const ghostModeSelect = document.getElementById("ghostModeSelect");
 const ghostInstructionsInput = document.getElementById("ghostInstructionsInput");
 const ghostRulesReset = document.getElementById("ghostRulesReset");
+const ghostRulesHint = practiceRulesPanel ? practiceRulesPanel.querySelector(".rules-hint") : null;
 const practiceSuggest = document.getElementById("practiceSuggest");
 const practiceGhost = document.getElementById("practiceGhost");
 const practiceGhostInner = document.getElementById("practiceGhostInner");
@@ -2076,6 +2085,7 @@ async function initAuth() {
     if (res.ok) {
       authConfig = await res.json();
       configLoaded = true;
+      syncGhostRulesUi();
     }
   } catch (_) {}
 
@@ -3970,8 +3980,9 @@ function scheduleGhost(target) {
   const cellCode = target === practiceCode ? "" : snapshot;
   const lang = practiceLang;
   const mode = ghostMode;
+  const model = ghostModel;
   const instructions = ghostInstructions;
-  const cacheKey = `${lang}|${mode}|${instructions}|${fullPrefix.slice(-600)}|${suffix.slice(0, 200)}`;
+  const cacheKey = `${lang}|${mode}|${model}|${instructions}|${fullPrefix.slice(-600)}|${suffix.slice(0, 200)}`;
   const cached = ghostCacheGet(cacheKey);
   if (cached !== null) {
     if (cached) renderGhost(target, caret, cached);
@@ -3999,6 +4010,7 @@ function scheduleGhost(target) {
           cell_code: cellCode,
           mode,
           instructions,
+          model,
         }),
       });
       if (!res.ok) return;
@@ -4089,6 +4101,14 @@ if (nbRunAllBtn) nbRunAllBtn.onclick = runAllNotebookCells;
 if (nbRestartBtn) nbRestartBtn.onclick = () => restartNotebookKernel(false);
 if (nbClearOutputsBtn) nbClearOutputsBtn.onclick = clearNotebookOutputs;
 if (nbStopBtn) nbStopBtn.onclick = () => stopPractice(true);
+let ghostModel = (() => {
+  try {
+    const v = localStorage.getItem(GHOST_MODEL_KEY) || "default";
+    return GHOST_MODELS.has(v) ? v : "default";
+  } catch (_) {
+    return "default";
+  }
+})();
 let ghostMode = (() => {
   try {
     const v = localStorage.getItem(GHOST_MODE_KEY);
@@ -4102,10 +4122,17 @@ let ghostInstructions = (() => {
 })();
 
 function syncGhostRulesUi() {
+  if (ghostModelSelect) ghostModelSelect.value = ghostModel;
   if (ghostModeSelect) ghostModeSelect.value = ghostMode;
   if (ghostInstructionsInput) ghostInstructionsInput.value = ghostInstructions;
+  if (ghostRulesHint) {
+    const needsGroqKey = ghostModel !== "default" && authConfig && authConfig.groq_configured === false;
+    ghostRulesHint.textContent = needsGroqKey
+      ? "Requires GROQ_API_KEY on backend"
+      : "Applies to next inline completion";
+  }
   if (practiceRulesBtn) {
-    const customized = ghostMode !== "copilot" || Boolean(ghostInstructions.trim());
+    const customized = ghostModel !== "default" || ghostMode !== "copilot" || Boolean(ghostInstructions.trim());
     practiceRulesBtn.textContent = customized ? "AI rules •" : "AI rules";
   }
 }
@@ -4131,6 +4158,16 @@ if (practiceRulesBtn && practiceRulesPanel) {
     }
   });
 }
+if (ghostModelSelect) {
+  ghostModelSelect.onchange = () => {
+    const picked = ghostModelSelect.value || "default";
+    ghostModel = GHOST_MODELS.has(picked) ? picked : "default";
+    try { localStorage.setItem(GHOST_MODEL_KEY, ghostModel); } catch (_) {}
+    ghostCache.clear();
+    clearGhost();
+    syncGhostRulesUi();
+  };
+}
 if (ghostModeSelect) {
   ghostModeSelect.onchange = () => {
     ghostMode = ghostModeSelect.value || "copilot";
@@ -4151,9 +4188,11 @@ if (ghostInstructionsInput) {
 }
 if (ghostRulesReset) {
   ghostRulesReset.onclick = () => {
+    ghostModel = "default";
     ghostMode = "copilot";
     ghostInstructions = "";
     try {
+      localStorage.removeItem(GHOST_MODEL_KEY);
       localStorage.removeItem(GHOST_MODE_KEY);
       localStorage.removeItem(GHOST_RULES_KEY);
     } catch (_) {}

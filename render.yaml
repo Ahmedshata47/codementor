@@ -12,6 +12,8 @@ services:
     envVars:
       - key: NVIDIA_API_KEY
         sync: false # Render will prompt you to type it in the dashboard (kept secret)
+      - key: GROQ_API_KEY
+        sync: false # Optional Groq API key for Groq completion models (qwen3.8-27b, gpt-oss-20b/120b)
       - key: ALLOWED_ORIGINS
         sync: false # Set to your Vercel frontend URL, e.g. https://your-app.vercel.app
       - key: MODEL

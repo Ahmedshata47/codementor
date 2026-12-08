@@ -148,6 +148,13 @@
               AI rules
             </button>
             <div id="practiceRulesPanel" class="practice-rules-panel hidden" role="dialog" aria-label="AI completion behavior">
+              <label class="rules-label" for="ghostModelSelect">Completion model</label>
+              <select id="ghostModelSelect" class="rules-select">
+                <option value="default">Default (NVIDIA)</option>
+                <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Groq)</option>
+                <option value="openai/gpt-oss-20b">GPT-OSS 20B (Groq)</option>
+                <option value="openai/gpt-oss-120b">GPT-OSS 120B (Groq)</option>
+              </select>
               <label class="rules-label" for="ghostModeSelect">Completion style</label>
               <select id="ghostModeSelect" class="rules-select">
                 <option value="copilot">Copilot (multi-line)</option>

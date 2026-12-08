@@ -59,6 +59,13 @@ TOP_P = float(os.getenv("TOP_P", "0.95"))
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "16384"))
 REASONING_BUDGET = int(os.getenv("REASONING_BUDGET", "16384"))
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+ALLOWED_COMPLETION_MODELS = {
+    "default": {"provider": "nvidia", "model": None, "label": "Default (NVIDIA)"},
+    "qwen/qwen3.8-27b": {"provider": "groq", "model": "qwen/qwen3.8-27b", "label": "Qwen 3.8 27B (Groq)"},
+    "openai/gpt-oss-20b": {"provider": "groq", "model": "openai/gpt-oss-20b", "label": "GPT-OSS 20B (Groq)"},
+    "openai/gpt-oss-120b": {"provider": "groq", "model": "openai/gpt-oss-120b", "label": "GPT-OSS 120B (Groq)"},
+}
 HISTORY_LIMIT = 40  # how many recent user/assistant messages go upstream
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "12000"))
 MAX_TOTAL_CHAT_CHARS = int(os.getenv("MAX_TOTAL_CHAT_CHARS", "60000"))
@@ -124,6 +131,7 @@ async def _security_headers(request: Request, call_next):
 
 
 _client = None  # lazily-created AsyncOpenAI client, pointed at NVIDIA NIM
+_groq_client = None  # lazily-created AsyncOpenAI client, pointed at Groq
 _google_request = google_requests.Request()
 
 # ── In-memory session stores (single-worker deployment) ──────────────────
@@ -283,6 +291,11 @@ def auth_config():
         "require_auth": REQUIRE_AUTH,
         "github_configured": bool(GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET),
         "github_private_supported": GITHUB_OAUTH_SCOPE == "repo",
+        "groq_configured": bool(os.getenv("GROQ_API_KEY", "").strip()),
+        "completion_models": [
+            {"id": k, "provider": v["provider"], "label": v["label"]}
+            for k, v in ALLOWED_COMPLETION_MODELS.items()
+        ],
     }
 
 
@@ -600,6 +613,22 @@ def get_client() -> AsyncOpenAI:
     return _client
 
 
+def get_groq_client() -> AsyncOpenAI:
+    global _groq_client
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=500,
+            detail="GROQ_API_KEY is not set on the server. Add it in the Render "
+                   "dashboard (Environment → GROQ_API_KEY), then redeploy.",
+        )
+    if _groq_client is None:
+        _groq_client = AsyncOpenAI(
+            base_url=GROQ_BASE_URL, api_key=api_key, timeout=60.0, max_retries=1
+        )
+    return _groq_client
+
+
 class ChatMessage(BaseModel):
     role: str = Field(..., max_length=32)
     content: str = Field(..., max_length=MAX_MESSAGE_CHARS)
@@ -616,6 +645,7 @@ class CompleteRequest(BaseModel):
     cell_code: str = Field("", max_length=20000)
     mode: str = Field("copilot", max_length=32)
     instructions: str = Field("", max_length=350)
+    model: str = Field("", max_length=120)
 
 
 @app.get("/")
@@ -1050,7 +1080,14 @@ async def complete(req: CompleteRequest, request: Request):
         "builtins": "- Suggest ONLY standard library / built-in function or method calls on the current single line.",
     }[mode]
 
-    client = get_client()
+    model_key = (req.model or "").strip() or "default"
+    model_spec = ALLOWED_COMPLETION_MODELS.get(model_key)
+    if model_spec is None:
+        raise HTTPException(status_code=400, detail="Unsupported completion model.")
+    provider = model_spec["provider"]
+    target_model = COMPLETION_MODEL if provider == "nvidia" else model_spec["model"]
+    client = get_groq_client() if provider == "groq" else get_client()
+
     system = (
         "You are a Fill-In-the-Middle (FIM) code completion engine like GitHub Copilot. "
         "Predict ONLY the missing code inside <MIDDLE></MIDDLE> between <PREFIX> and <SUFFIX>. "
@@ -1071,8 +1108,13 @@ async def complete(req: CompleteRequest, request: Request):
     )
 
     try:
+        effective_stops = (
+            (["\n\n", "\n#", "</MIDDLE>", "```"] if scope == "statement" else stop_seqs[:4])
+            if provider == "groq"
+            else stop_seqs
+        )
         kwargs = {
-            "model": COMPLETION_MODEL,
+            "model": target_model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": "Language: python\n<PREFIX>import m</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
@@ -1085,13 +1127,17 @@ async def complete(req: CompleteRequest, request: Request):
             ],
             "temperature": 0.15,
             "top_p": 0.9,
-            "max_tokens": 84 if scope == "block" else 48,
-            "stop": stop_seqs,
+            "stop": effective_stops,
             "stream": False,
         }
-        low_model = COMPLETION_MODEL.lower()
-        if "nemotron" in low_model or "qwen3" in low_model:
-            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        if provider == "groq":
+            kwargs["max_completion_tokens"] = 512
+            kwargs["reasoning_effort"] = "none" if target_model.startswith("qwen/") else "low"
+        else:
+            kwargs["max_tokens"] = 84 if scope == "block" else 48
+            low_model = target_model.lower()
+            if "nemotron" in low_model or "qwen3" in low_model:
+                kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
         completion = client.chat.completions.create(**kwargs)
         if inspect.isawaitable(completion):
             completion = await completion
