@@ -32,7 +32,7 @@ const GHOST_MODE_KEY = "codementor_ghost_mode";
 const GHOST_RULES_KEY = "codementor_ghost_rules";
 const PYTHON_MODE_KEY = "codementor_python_mode";
 const NB_DRAFT_KEY = "codementor_nb_draft_v1";
-const PISTON_URL = window.CODEMENTOR_PISTON_URL || "https://emkc.org/api/v2/piston/execute";
+const PISTON_URL = window.CODEMENTOR_PISTON_URL || "";
 
 const STARTERS = [
   "How should I think about solving Two Sum?",
@@ -1330,77 +1330,42 @@ async function runCsharpPractice() {
   };
 
   try {
-    let usedFallback = false;
-    if (PISTON_URL.includes("emkc.org")) {
-      try {
-        const controller = new AbortController();
-        csharpAbort = controller;
-        const timeout = setTimeout(() => controller.abort(), 12000);
-        const res = await fetch(PISTON_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            language: "csharp",
-            version: "*",
-            files: [{ name: "Main.cs", content: code }],
-            stdin,
-          }),
-        }).finally(() => clearTimeout(timeout));
-        if (id !== practiceRunId) return;
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error((data && (data.message || data.error)) || "piston-http-" + res.status);
-        const run = data.run || {};
-        const compile = data.compile;
-        let text = "";
-        if (compile) text += (compile.stdout || "") + (compile.stderr || "");
-        if (run.stdout) text += run.stdout;
-        const errText = run.stderr || "";
-        if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
-        if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
-        if (!text && !errText) writePracticeOutput("(no output)\n", "out");
-        const failed = Boolean(run.code);
-        setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
-        return;
-      } catch (e) {
-        if (id !== practiceRunId) return;
-        if (e && e.name === "AbortError" && csharpAbort === null) return;
-        usedFallback = true;
-      }
-    }
-
-    if (usedFallback || !PISTON_URL.includes("emkc.org")) {
+    if (PISTON_URL) {
       const controller = new AbortController();
       csharpAbort = controller;
-      // if custom URL, try it directly; if emkc failed, try wandbox
-      if (!PISTON_URL.includes("emkc.org")) {
-        const res = await fetch(PISTON_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({ language: "csharp", version: "*", files: [{ name: "Main.cs", content: code }], stdin }),
-        });
-        if (id !== practiceRunId) return;
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error((data && (data.message || data.error)) || "The C# runner failed (HTTP " + res.status + ").");
-        const run = data.run || {};
-        const compile = data.compile;
-        let text = "";
-        if (compile) text += (compile.stdout || "") + (compile.stderr || "");
-        if (run.stdout) text += run.stdout;
-        const errText = run.stderr || "";
-        if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
-        if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
-        if (!text && !errText) writePracticeOutput("(no output)\n", "out");
-        const failed = Boolean(run.code);
-        setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
-        return;
-      }
-      const w = await runWandbox();
-      if (w === null || id !== practiceRunId) return;
-      showWandbox(w);
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      const res = await fetch(PISTON_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          language: "csharp",
+          version: "*",
+          files: [{ name: "Main.cs", content: code }],
+          stdin,
+        }),
+      }).finally(() => clearTimeout(timeout));
+      if (id !== practiceRunId) return;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && (data.message || data.error)) || "The C# runner failed (HTTP " + res.status + ").");
+      const run = data.run || {};
+      const compile = data.compile;
+      let text = "";
+      if (compile) text += (compile.stdout || "") + (compile.stderr || "");
+      if (run.stdout) text += run.stdout;
+      const errText = run.stderr || "";
+      if (text) writePracticeOutput(text.endsWith("\n") ? text : text + "\n", "out");
+      if (errText) writePracticeOutput(errText.endsWith("\n") ? errText : errText + "\n", "error");
+      if (!text && !errText) writePracticeOutput("(no output)\n", "out");
+      const failed = Boolean(run.code);
+      setPracticeState(failed ? "Error" : "Done", failed ? "error" : "ok");
       return;
     }
+
+    const w = await runWandbox();
+    if (w === null || id !== practiceRunId) return;
+    showWandbox(w);
+    return;
   } catch (err) {
     if (id !== practiceRunId) return;
     showPracticeOutput(true);
