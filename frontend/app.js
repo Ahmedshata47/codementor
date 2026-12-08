@@ -135,6 +135,7 @@ let dartWasmPromise = null;
 const dartPads = { dart: null, flutter: null };
 let ghSession = null;
 let ghLogin = "";
+let ghPushing = false;
 try {
   ghSession = sessionStorage.getItem(GH_SESSION_KEY);
 } catch (_) {}
@@ -1445,7 +1446,16 @@ function ghClearSession() {
 }
 
 function updateGhUi() {
-  if (practiceGitHub) practiceGitHub.textContent = ghLogin || "Connect GitHub";
+  if (practiceGitHub) {
+    const label = ghLogin ? ("GitHub: " + ghLogin) : "Connect GitHub";
+    const svg = practiceGitHub.querySelector("svg");
+    if (svg) {
+      practiceGitHub.textContent = "";
+      practiceGitHub.append(svg, document.createTextNode(" " + label));
+    } else {
+      practiceGitHub.textContent = label;
+    }
+  }
   if (practicePush) practicePush.classList.toggle("hidden", !ghSession);
 }
 
@@ -1464,6 +1474,16 @@ async function refreshGhUser() {
     return;
   }
   updateGhUi();
+}
+
+async function disconnectGh() {
+  if (ghSession) {
+    try {
+      await fetch(BACKEND_URL + "/auth/github/logout", { method: "POST", headers: ghHeaders() });
+    } catch (_) {}
+  }
+  ghClearSession();
+  showPracticeNotice("GitHub disconnected.", "out");
 }
 
 function setNotebookNotice(message, tone, linkUrl = "") {
@@ -1674,7 +1694,7 @@ function showPracticeNotice(message, tone, linkUrl = "") {
     return;
   }
   showPracticeOutput(true);
-  writePracticeOutput(message + (linkUrl || "") + "\n", tone === "error" ? "error" : "out");
+  writePracticeOutput(message + (linkUrl ? (linkUrl + "\n") : "\n"), tone === "error" ? "error" : "out");
 }
 
 async function pushGh() {
@@ -1682,7 +1702,7 @@ async function pushGh() {
     connectGh();
     return;
   }
-  if (practiceBusy) return;
+  if (practiceBusy || ghPushing) return;
   if (!currentPracticeCode().trim()) {
     setPracticeState("Empty", "error");
     return;
@@ -1710,40 +1730,48 @@ async function pushGh() {
 
   let isPrivate = false;
   let repoExists = false;
+  ghPushing = true;
+  if (practicePush) practicePush.disabled = true;
   try {
-    const repoHeaders = { Authorization: "Bearer " + ghSession };
-    if (appSession) repoHeaders["X-App-Session"] = appSession;
-    const checkRes = await fetch(BACKEND_URL + "/github/repo?name=" + encodeURIComponent(repo), {
-      headers: repoHeaders,
-    });
-    const checkData = await checkRes.json().catch(() => ({}));
-    if (checkRes.status === 401) {
-      ghClearSession();
-      showPracticeNotice("GitHub session expired. Connect again.", "error");
-      setPracticeState("Error", "error");
-      return;
+    try {
+      const repoHeaders = { Authorization: "Bearer " + ghSession };
+      if (appSession) repoHeaders["X-App-Session"] = appSession;
+      const checkRes = await fetch(BACKEND_URL + "/github/repo?name=" + encodeURIComponent(repo), {
+        headers: repoHeaders,
+      });
+      const checkData = await checkRes.json().catch(() => ({}));
+      if (checkRes.status === 401) {
+        const detail = String(checkData.detail || "");
+        if (detail.toLowerCase().includes("github")) {
+          ghClearSession();
+          showPracticeNotice("GitHub session expired. Connect again.", "error");
+        } else {
+          clearAppSession();
+          showLoginGate("Sign in again to push to GitHub.", true);
+        }
+        setPracticeState("Error", "error");
+        return;
+      }
+      if (checkRes.ok && checkData.exists) {
+        repoExists = true;
+        isPrivate = !!checkData.private;
+      } else if (authConfig.github_private_supported) {
+        isPrivate = window.confirm(
+          'Create "' + repo + '" as a private repository? (Cancel = public)'
+        );
+      }
+    } catch (_) {
+      if (authConfig.github_private_supported) {
+        isPrivate = window.confirm(
+          'Create "' + repo + '" as a private repository? (Cancel = public)'
+        );
+      }
     }
-    if (checkRes.ok && checkData.exists) {
-      repoExists = true;
-      isPrivate = !!checkData.private;
-    } else if (authConfig.github_private_supported) {
-      isPrivate = window.confirm(
-        'Create "' + repo + '" as a private repository? (Cancel = public)'
-      );
-    }
-  } catch (_) {
-    if (authConfig.github_private_supported) {
-      isPrivate = window.confirm(
-        'Create "' + repo + '" as a private repository? (Cancel = public)'
-      );
-    }
-  }
 
-  const message =
-    "Practice " + practiceLangLabel(lang) + (isNotebookActive() ? " Notebook" : "") + " - " + fileName + " - " + new Date().toISOString().slice(0, 10);
-  setPracticeState("Pushing...", "busy");
+    const message =
+      "Practice " + practiceLangLabel(lang) + (isNotebookActive() ? " Notebook" : "") + " - " + fileName + " - " + new Date().toISOString().slice(0, 10);
+    setPracticeState("Pushing...", "busy");
 
-  try {
     const res = await fetch(BACKEND_URL + "/github/push", {
       method: "POST",
       headers: ghHeaders(),
@@ -1757,8 +1785,14 @@ async function pushGh() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      ghClearSession();
-      showPracticeNotice("GitHub session expired. Connect again.", "error");
+      const detail = String(data.detail || "");
+      if (detail.toLowerCase().includes("github")) {
+        ghClearSession();
+        showPracticeNotice("GitHub session expired. Connect again.", "error");
+      } else {
+        clearAppSession();
+        showLoginGate("Sign in again to push to GitHub.", true);
+      }
       setPracticeState("Error", "error");
       return;
     }
@@ -1768,6 +1802,9 @@ async function pushGh() {
   } catch (err) {
     showPracticeNotice(String(err && err.message ? err.message : err), "error");
     setPracticeState("Error", "error");
+  } finally {
+    ghPushing = false;
+    if (practicePush) practicePush.disabled = false;
   }
 }
 
@@ -1863,15 +1900,33 @@ function loadGoogleScript() {
   document.head.appendChild(script);
 }
 
-function showLoginGate() {
+function clearAppSession() {
+  appSession = null;
+  try { localStorage.removeItem(APP_SESSION_KEY); } catch (_) {}
+  if (userEmail) userEmail.textContent = "";
+  updateSignInUi();
+}
+
+function showLoginGate(message, isError) {
   if (loginGate) loginGate.classList.remove("hidden");
-  const hasError = loginError && !loginError.classList.contains("hidden");
-  if (loginWait && !hasError) loginWait.classList.remove("hidden");
-  if (!authConfig.google_client_id) {
+  if (message) {
+    if (isError) showLoginError(message);
+    else {
+      showLoginError("");
+      if (loginWait) {
+        loginWait.textContent = message;
+        loginWait.classList.remove("hidden");
+      }
+    }
+  } else {
+    const hasError = loginError && !loginError.classList.contains("hidden");
+    if (loginWait && !hasError) loginWait.classList.remove("hidden");
+  }
+  if (!authConfig.google_client_id && authConfig.require_auth) {
     showLoginError("Google sign-in is not configured on the server.");
     return;
   }
-  loadGoogleScript();
+  loadGoogleScript().catch(() => showLoginError("Could not load Google sign-in."));
 }
 
 async function onGoogleCredential(response) {
@@ -1922,18 +1977,14 @@ function handleAuthReturn() {
 
 async function signOutNow() {
   const session = appSession;
-  appSession = null;
-  try {
-    localStorage.removeItem(APP_SESSION_KEY);
-  } catch (_) {}
+  clearAppSession();
+  disconnectGh().catch(() => {});
   if (session) {
     fetch(BACKEND_URL + "/api/auth/logout", {
       method: "POST",
       headers: { Authorization: "Bearer " + session },
     }).catch(() => {});
   }
-  if (userEmail) userEmail.textContent = "";
-  updateSignInUi();
   try {
     const res = await fetch(BACKEND_URL + "/api/auth/config");
     if (res.ok) authConfig = await res.json();
@@ -1942,10 +1993,26 @@ async function signOutNow() {
 }
 
 async function initAuth() {
+  let configLoaded = false;
   try {
     const res = await fetch(BACKEND_URL + "/api/auth/config");
-    if (res.ok) authConfig = await res.json();
+    if (res.ok) {
+      authConfig = await res.json();
+      configLoaded = true;
+    }
   } catch (_) {}
+
+  if (!configLoaded) {
+    if (loginTitle) loginTitle.textContent = "Can't reach server";
+    if (loginWait) loginWait.textContent = "Check your connection and refresh.";
+    if (loginError) {
+      loginError.textContent = "Could not load sign-in settings from the server.";
+      loginError.classList.remove("hidden");
+    }
+    if (loginGate) loginGate.classList.remove("hidden");
+    updateSignInUi();
+    return;
+  }
 
   if (!authConfig.require_auth) {
     if (loginGate) loginGate.classList.add("hidden");

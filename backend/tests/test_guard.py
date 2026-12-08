@@ -138,6 +138,22 @@ results.append(check(
     want_absent=["x=1", "y=2"],
 ))
 
+# 13. Fence body containing marker text must not leak (regression)
+results.append(check(
+    "marker inside fenced block",
+    run(["```python\ns = \"```\"\nprint('LEAK')\n```\n"]),
+    want_contains=["removed a code block"],
+    want_absent=["print", "LEAK"],
+))
+
+# 14. Mid-line tilde opener is filtered
+results.append(check(
+    "mid-line tilde opener",
+    run(["Here: ~~~py\nprint('LEAK')\n~~~\ndone\n"]),
+    want_contains=["Here:", "removed a code block", "done"],
+    want_absent=["print", "LEAK"],
+))
+
 print()
 failed = sum(1 for r in results if not r)
 print(f"{len(results) - failed}/{len(results)} tests passed")

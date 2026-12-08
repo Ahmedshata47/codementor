@@ -160,12 +160,20 @@ def _bearer(request: Request, header_name: str = "authorization") -> str:
 
 
 def _app_session(request: Request):
-    sid = _bearer(request) or request.headers.get("x-app-session", "").strip()
-    info = _app_sessions.get(sid)
-    if not info or info["created"] + APP_SESSION_TTL < time.time():
-        _app_sessions.pop(sid, None)
-        return None
-    return info
+    candidates = []
+    header_sid = request.headers.get("x-app-session", "").strip()
+    if header_sid:
+        candidates.append(header_sid)
+    bearer_sid = _bearer(request)
+    if bearer_sid and bearer_sid not in candidates:
+        candidates.append(bearer_sid)
+    for sid in candidates:
+        info = _app_sessions.get(sid)
+        if info and info["created"] + APP_SESSION_TTL >= time.time():
+            return info
+        if info:
+            _app_sessions.pop(sid, None)
+    return None
 
 
 def _require_app_auth(request: Request):
@@ -370,7 +378,8 @@ def auth_me(request: Request):
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request):
-    _app_sessions.pop(_bearer(request), None)
+    sid = request.headers.get("x-app-session", "").strip() or _bearer(request)
+    _app_sessions.pop(sid, None)
     return {"ok": True}
 
 
@@ -541,7 +550,8 @@ async def github_push(req: GitHubPushRequest, request: Request):
         elif repo_info.status_code != 200:
             raise HTTPException(status_code=502, detail="Could not access the repository.")
 
-        branch = str(repo_info.json().get("default_branch") or "main") if repo_info.status_code == 200 else "main"
+        repo_json = repo_info.json() if repo_info.status_code in (200, 201) else {}
+        branch = str(repo_json.get("default_branch") or "main")
 
         sha = None
         get_res = await http.get(
@@ -619,6 +629,7 @@ def health():
         "status": "ok",
         "model": MODEL,
         "api_key_set": bool(os.getenv("NVIDIA_API_KEY", "").strip()),
+        "auth_configured": bool(GOOGLE_CLIENT_ID and ALLOWED_EMAILS and _frontend_origin()),
     }
 
 
