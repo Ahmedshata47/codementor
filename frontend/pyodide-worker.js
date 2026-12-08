@@ -207,10 +207,21 @@ async function loadImportedPackages(pyodide, code, id) {
         emitPkg("  Successfully installed " + name + "\n");
       } catch (pkgErr) {
         failed.push(name);
-        const detail = String(pkgErr && pkgErr.message ? pkgErr.message : pkgErr);
+        const raw = String(pkgErr && pkgErr.message ? pkgErr.message : pkgErr);
+        const m = raw.match(/(?:ValueError|RuntimeError|ImportError|OSError): [^\n]+/);
+        const detail = m ? m[0] : raw.split("\n").filter(Boolean).slice(-1)[0].slice(0, 280);
         emitPkg("  ERROR: Could not install " + name + " (" + detail + ")\n");
-        if (/pure python|no pure python wheel|native|wasm/i.test(detail)) {
-          emitPkg("  Note: " + name + " is not supported in the browser Python lab (it needs system/native packages). Try a pure-Python package instead.\n");
+        const unsupported = /pure python|no pure python wheel|native|wasm|can't find a pure python 3 wheel|no matching distribution/i.test(raw);
+        if (unsupported) {
+          const lname = String(name).toLowerCase();
+          const hints = {
+            streamlit: "Streamlit needs a local Python server and isn't supported in the browser lab. Run it on your computer with: pip install streamlit && streamlit run app.py",
+            django: "Django needs a local server/database setup and isn't supported in the browser lab.",
+            flask: "Flask needs a local server and isn't supported in the browser lab.",
+            tensorflow: "TensorFlow isn't supported in the browser Python lab.",
+            torch: "PyTorch isn't supported in the browser Python lab.",
+          };
+          emitPkg("  Note: " + (hints[lname] || (name + " isn't supported in the in-browser Python lab (it needs native/system packages). Try a pure-Python package, or run it locally.")) + "\n");
         }
       }
     }
