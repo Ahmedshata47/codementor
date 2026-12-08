@@ -1653,12 +1653,28 @@ function ghFileStorageKey(lang) {
   return GH_FILE_KEY + (lang === "python" && isNotebookActive() ? "python_nb" : lang);
 }
 
+function ghIsValidExt(name, lang) {
+  const low = String(name || "").trim().toLowerCase();
+  if (!low) return false;
+  if (lang === "python") {
+    return isNotebookActive()
+      ? (low.endsWith(".ipynb") || low.endsWith(".py"))
+      : low.endsWith(".py");
+  }
+  if (lang === "csharp") return low.endsWith(".cs");
+  return low.endsWith(".dart");
+}
+
 function ghDefaultFileName(lang) {
   let last = "";
+  const key = ghFileStorageKey(lang);
   try {
-    last = localStorage.getItem(ghFileStorageKey(lang)) || "";
+    last = localStorage.getItem(key) || "";
   } catch (_) {}
-  if (last) return last;
+  if (last && ghIsValidExt(last, lang)) return last;
+  if (last) {
+    try { localStorage.removeItem(key); } catch (_) {}
+  }
   if (lang === "python") return isNotebookActive() ? "notebook.ipynb" : "main.py";
   if (lang === "csharp") return "Program.cs";
   return "main.dart";
