@@ -11,6 +11,7 @@ let inputIndex = 0;
 let currentId = null;
 let lastStdout = "";
 let pendingLine = "";
+let stdinRemainder = null;
 
 self.__codementorEmitImage = (dataUrl) => {
   if (currentId && dataUrl) {
@@ -231,17 +232,34 @@ function setInteractiveStdin(pyodide, sab) {
   pyodide.setStdin({
     isatty: false,
     read(buf) {
+      // Serve the overflow of a previous long line first, so nothing typed is
+      // lost and buf.set() can never exceed the buffer CPython hands us.
+      if (stdinRemainder && stdinRemainder.length) {
+        const n = Math.min(stdinRemainder.length, buf.length);
+        buf.set(stdinRemainder.subarray(0, n));
+        stdinRemainder = n < stdinRemainder.length ? stdinRemainder.slice(n) : null;
+        return n;
+      }
       const promptText = lastStdout.replace(/\r?\n$/, "");
       self.postMessage({ id: currentId, type: "prompt", text: promptText });
       Atomics.store(header, 0, 1);
       while (true) {
         if (Atomics.load(header, 0) === 2) {
           const length = Atomics.load(header, 1);
-          if (length > 0) buf.set(payload.subarray(0, length));
+          let n = 0;
+          if (length > 0) {
+            n = Math.min(length, buf.length);
+            buf.set(payload.subarray(0, n));
+            // Copy the bytes that did not fit; slice() detaches them from the
+            // shared buffer before the main thread reuses it.
+            stdinRemainder = n < length ? payload.slice(n, length) : null;
+          } else {
+            stdinRemainder = null;
+          }
           Atomics.store(header, 0, 0);
           lastStdout = "";
           pendingLine = "";
-          return length;
+          return n;
         }
         Atomics.wait(header, 0, 1, 100);
       }
@@ -386,6 +404,7 @@ __cm_items[:120]
   currentId = id;
   lastStdout = "";
   pendingLine = "";
+  stdinRemainder = null;
 
   try {
     if (!initialized) {
