@@ -274,13 +274,38 @@ try:
     nonce = cfg.get("google_nonce", "")
     check("auth config issues nonce", bool(nonce) and cfg.get("github_private_supported") is False)
 
-    # Google callback CSRF must fail closed when g_csrf_token cookie is absent
+    # Google callback rejects missing form g_csrf_token and mismatched cookie CSRF
     r = client.post(
         "/api/auth/google/callback",
-        data={"credential": "fake.jwt", "g_csrf_token": "tok"},
+        data={"credential": "fake.jwt", "g_csrf_token": ""},
         follow_redirects=False,
     )
-    check("google callback rejects missing CSRF cookie", r.status_code == 303 and "auth_error=" in r.headers.get("location", ""))
+    check("google callback rejects missing form g_csrf_token", r.status_code == 303 and "auth_error=" in r.headers.get("location", ""))
+
+    r_mismatch = client.post(
+        "/api/auth/google/callback",
+        data={"credential": "fake.jwt", "g_csrf_token": "tok-a"},
+        cookies={"g_csrf_token": "tok-b"},
+        follow_redirects=False,
+    )
+    check("google callback rejects mismatched CSRF cookie", r_mismatch.status_code == 303 and "auth_error=" in r_mismatch.headers.get("location", ""))
+
+    # Cross-origin Google callback (no cookie, valid form g_csrf_token + valid nonce in JWT) succeeds
+    cb_nonce = client.get("/api/auth/config").json().get("google_nonce", "")
+    backend.id_token.verify_oauth2_token = lambda tok, req, aud: {
+        "aud": aud,
+        "iss": "https://accounts.google.com",
+        "email": "student@mnu.edu.eg",
+        "email_verified": True,
+        "name": "Student",
+        "nonce": cb_nonce,
+    }
+    r_cb = client.post(
+        "/api/auth/google/callback",
+        data={"credential": "valid.jwt", "g_csrf_token": "tok-form"},
+        follow_redirects=False,
+    )
+    check("google callback allows cross-origin redirect with valid nonce", r_cb.status_code == 303 and "#auth=" in r_cb.headers.get("location", ""))
 
     # Cryptographic verification mock with valid nonce & allowlisted email
     backend.id_token.verify_oauth2_token = lambda tok, req, aud: {

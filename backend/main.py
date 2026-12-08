@@ -342,11 +342,14 @@ async def auth_google_callback(request: Request, g_csrf_token: str = Form(""), c
     if not frontend:
         raise HTTPException(status_code=400, detail="Frontend origin is not configured.")
     cookie_csrf = request.cookies.get("g_csrf_token", "")
+    # Note: when frontend (Vercel) and backend (Render) live on different domains,
+    # browsers do not send the frontend's g_csrf_token cookie on Google's cross-site
+    # POST to login_uri; enforce double-submit whenever the cookie is present, and
+    # rely on the signed JWT's single-use nonce + g_csrf_token presence cross-domain.
     if (
         not credential
-        or not cookie_csrf
         or not g_csrf_token
-        or not secrets.compare_digest(cookie_csrf, g_csrf_token)
+        or (cookie_csrf and not secrets.compare_digest(cookie_csrf, g_csrf_token))
     ):
         return _github_redirect(frontend, "auth_error=" + quote("Google sign-in failed the security check."))
     try:

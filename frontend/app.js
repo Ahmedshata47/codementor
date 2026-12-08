@@ -1920,7 +1920,7 @@ function handleAuthReturn() {
   return true;
 }
 
-function signOutNow() {
+async function signOutNow() {
   const session = appSession;
   appSession = null;
   try {
@@ -1934,6 +1934,10 @@ function signOutNow() {
   }
   if (userEmail) userEmail.textContent = "";
   updateSignInUi();
+  try {
+    const res = await fetch(BACKEND_URL + "/api/auth/config");
+    if (res.ok) authConfig = await res.json();
+  } catch (_) {}
   showLoginGate();
 }
 
