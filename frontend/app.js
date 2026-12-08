@@ -730,7 +730,12 @@ function clearPracticeOutput(text = "") {
     practicePkgLog.classList.add("hidden");
   }
   practiceOutput.textContent = text;
-  practiceOutput.classList.remove("has-error", "hidden");
+  practiceOutput.classList.remove("has-error");
+  const previewActive = practicePreview && !practicePreview.classList.contains("hidden");
+  if (!previewActive) {
+    practiceOutput.classList.remove("hidden");
+    if (practiceOutput.parentElement) practiceOutput.parentElement.classList.remove("hidden");
+  }
   if (practicePlots) {
     practicePlots.innerHTML = "";
     practicePlots.classList.add("hidden");
@@ -741,6 +746,9 @@ function clearPracticeOutput(text = "") {
 
 function writePracticePkgLog(text) {
   if (!practicePkgLog || !text) return;
+  if (practiceOutput && practiceOutput.parentElement) {
+    practiceOutput.parentElement.classList.remove("hidden");
+  }
   practicePkgLog.classList.remove("hidden");
   practicePkgLog.textContent += text;
   const scrollWrap = practiceOutput.parentElement;
@@ -748,6 +756,7 @@ function writePracticePkgLog(text) {
 }
 
 function writePracticeOutput(text, kind) {
+  if (practiceOutput.parentElement) practiceOutput.parentElement.classList.remove("hidden");
   practiceOutput.classList.remove("hidden");
   practiceOutput.textContent += text;
   if (kind === "error") practiceOutput.classList.add("has-error");
@@ -1066,7 +1075,12 @@ function practicePromptFor(lang) {
 }
 
 function showPracticeOutput(show) {
-  if (practiceOutput) practiceOutput.classList.toggle("hidden", !show);
+  if (practiceOutput) {
+    practiceOutput.classList.toggle("hidden", !show);
+    if (practiceOutput.parentElement) {
+      practiceOutput.parentElement.classList.toggle("hidden", !show);
+    }
+  }
   if (practicePreview) practicePreview.classList.toggle("hidden", show);
 }
 

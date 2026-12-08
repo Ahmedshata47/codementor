@@ -1099,6 +1099,7 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
   flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
   display: flex; flex-direction: column;
 }
+.practice-output-scroll.hidden { display: none; }
 .practice-pkglog,
 .nb-cell-pkglog {
   margin: 0; padding: 11px 16px;
