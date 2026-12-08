@@ -198,6 +198,7 @@ async function loadImportedPackages(pyodide, code, id) {
       },
     });
     const micropip = pyodide.pyimport("micropip");
+    const failed = [];
     for (const name of missing) {
       self.postMessage({ id, type: "status", message: "Installing " + name + "…" });
       emitPkg("  Downloading " + name + " from PyPI...\n");
@@ -205,11 +206,19 @@ async function loadImportedPackages(pyodide, code, id) {
         await micropip.install(name);
         emitPkg("  Successfully installed " + name + "\n");
       } catch (pkgErr) {
-        emitPkg("  ERROR: Could not install " + name + " (" + (pkgErr && pkgErr.message ? pkgErr.message : pkgErr) + ")\n");
+        failed.push(name);
+        const detail = String(pkgErr && pkgErr.message ? pkgErr.message : pkgErr);
+        emitPkg("  ERROR: Could not install " + name + " (" + detail + ")\n");
+        if (/pure python|no pure python wheel|native|wasm/i.test(detail)) {
+          emitPkg("  Note: " + name + " is not supported in the browser Python lab (it needs system/native packages). Try a pure-Python package instead.\n");
+        }
       }
     }
     if (micropip.destroy) micropip.destroy();
-    if (emittedHeader) emitPkg("All packages ready.\n");
+    if (emittedHeader) {
+      if (failed.length) emitPkg("Some packages could not be installed: " + failed.join(", ") + ".\n");
+      else emitPkg("All packages ready.\n");
+    }
   } catch (err) {
     const msg = "Could not install packages: " + (err && err.message ? err.message : String(err)) + "\n";
     emitPkg("  ERROR: " + msg);
