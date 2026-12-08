@@ -421,7 +421,7 @@ function appendError(parts, message, onRetry) {
   div.className = "error";
   const text = document.createElement("span");
   text.className = "error-text";
-  text.textContent = "⚠️ " + message;
+  text.textContent = message;
   div.appendChild(text);
   if (onRetry) {
     const retry = document.createElement("button");
@@ -816,7 +816,7 @@ function countPythonInputCalls(code) {
 
 // Fallback for pages without SharedArrayBuffer (no cross-origin isolation):
 // a worker cannot call window.prompt, and its stdin read() is synchronous, so
-// the only way to feed input() is to collect the lines up front — the same
+// the only way to feed input() is to collect the lines up front - the same
 // approach the C# runner already uses.
 function collectPromptStdin(code) {
   const count = countPythonInputCalls(code);
@@ -825,10 +825,10 @@ function collectPromptStdin(code) {
   const lines = [];
   for (let i = 0; i < max; i++) {
     const label = i === 0
-      ? "Python input (Cancel to end input)"
-      : "Python input line " + (i + 1) + " (Cancel to end input)";
+      ? "Program input (Cancel to stop run)"
+      : "Program input line " + (i + 1) + " (Cancel to stop run)";
     const value = window.prompt(label);
-    if (value === null) break;
+    if (value === null) return null;
     lines.push(String(value));
     writePracticeOutput(String(value) + "\n", "out");
   }
@@ -985,7 +985,21 @@ function ensurePracticeWorker() {
     event.preventDefault();
     worker.terminate();
     if (practiceWorker === worker) practiceWorker = null;
-    writePracticeOutput("Could not start Python. Check your connection and try again.\n", "error");
+    pythonRuntimeInitialized = false;
+    if (nbRunningCellId) {
+      const cell = nbCells.find((c) => c.id === nbRunningCellId);
+      if (cell) {
+        cell.text += "Could not start Python. Check your connection and try again.\n";
+        cell.isError = true;
+        updateNotebookCellOutput(cell);
+      }
+      const cellEl = notebookCellsEl && notebookCellsEl.querySelector(`[data-cell-id="${nbRunningCellId}"]`);
+      if (cellEl) cellEl.classList.remove("is-running");
+      nbRunningCellId = null;
+      nbRunQueue = [];
+    } else {
+      writePracticeOutput("Could not start Python. Check your connection and try again.\n", "error");
+    }
     setPracticeState("Error", "error");
     setPracticeBusy(false);
   };
@@ -1397,6 +1411,7 @@ function stopPractice(showMessage) {
     if (practiceWorker) {
       practiceWorker.terminate();
       practiceWorker = null;
+      pythonRuntimeInitialized = false;
     }
   } else if (practiceLang === "csharp") {
     if (csharpAbort) {
@@ -1887,17 +1902,28 @@ function renderGoogleButton() {
   if (loginWait) loginWait.classList.add("hidden");
 }
 
+let _googleScriptPromise = null;
 function loadGoogleScript() {
   if (window.google && window.google.accounts) {
     renderGoogleButton();
-    return;
+    return Promise.resolve();
   }
-  const script = document.createElement("script");
-  script.src = "https://accounts.google.com/gsi/client";
-  script.async = true;
-  script.onload = renderGoogleButton;
-  script.onerror = () => showLoginError("Could not load Google sign-in.");
-  document.head.appendChild(script);
+  if (_googleScriptPromise) return _googleScriptPromise;
+  _googleScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (existing) {
+      existing.addEventListener('load', () => { renderGoogleButton(); resolve(); }, { once: true });
+      existing.addEventListener('error', () => { _googleScriptPromise = null; showLoginError("Could not load Google sign-in."); reject(new Error('gsi')); }, { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => { renderGoogleButton(); resolve(); };
+    script.onerror = () => { _googleScriptPromise = null; showLoginError("Could not load Google sign-in."); reject(new Error('gsi')); };
+    document.head.appendChild(script);
+  });
+  return _googleScriptPromise;
 }
 
 function clearAppSession() {
@@ -2095,6 +2121,17 @@ function runPythonWorker(code, keepState, echoExpr) {
   let stdinText = "";
   if (!practiceStdinSAB && codeUsesStdin("python", code)) {
     stdinText = collectPromptStdin(code);
+    if (stdinText === null) {
+      if (nbRunningCellId) {
+        const cellEl = notebookCellsEl && notebookCellsEl.querySelector(`[data-cell-id="${nbRunningCellId}"]`);
+        if (cellEl) cellEl.classList.remove("is-running");
+        nbRunningCellId = null;
+        nbRunQueue = [];
+      }
+      setPracticeState("Ready");
+      setPracticeBusy(false);
+      return;
+    }
   }
 
   practiceRunId += 1;
