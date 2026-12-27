@@ -35,11 +35,15 @@ test("Enter, Tab and arrow keys do what an editor should do", async (t) => {
   await page.keyboard.press("Tab");
   assert.equal(await code.inputValue(), "total = 1\nother = 2 + 999");
 
-  await code.fill("");
-  await code.pressSequentially("le"); // opens the hint list as well
-  await ghost(page);
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await code.inputValue(), "le + 999");
+  // Hint list and AI text together: Tab takes the AI text, Enter the hint.
+  for (const [key, want] of [["Tab", "le + 999"], ["Enter", "len()"]]) {
+    await code.fill("");
+    await code.pressSequentially("le");
+    await ghost(page);
+    await page.waitForSelector("#practiceSuggest:not(.hidden)");
+    await page.keyboard.press(key);
+    assert.equal(await code.inputValue(), want);
+  }
 
   await page.locator("#ghostModeSelect").evaluate((el) => { el.value = "off"; el.onchange(); });
   await code.fill("");
@@ -55,6 +59,42 @@ test("Enter, Tab and arrow keys do what an editor should do", async (t) => {
   await page.keyboard.press("Control+z");
   assert.equal(await code.inputValue(), "a = 1\n\nb = 2");
   assert.equal(await page.evaluate(() => document.activeElement.id), "practiceCode");
+});
+
+test("Enter picks a hint only while a word is being typed", async (t) => {
+  const { page } = await openApp(t, { storage: { codementor_ghost_mode: "off" } });
+  const code = page.locator("#practiceCode");
+  await page.click("#practiceOpen");
+  const typeThen = async (start, typed, ...keys) => {
+    await code.fill(start);
+    await code.pressSequentially(typed);
+    for (const key of keys) await page.keyboard.press(key);
+    return (await code.inputValue()).slice(start.length);
+  };
+  const cases = [
+    // picks the hint
+    ["", "x = le", "x = len()"],
+    ["nums = [1]\n", "nums.so", "nums.sort()"],
+    ["", "import ma", "import math"],
+    // the word is finished: new line
+    ["def f(x):\n    ", "return x", "return x\n"],
+    ["", "kind = int", "kind = int\n"],
+    ["", "import math", "import math\n"],
+    ["nums = [1]\n", "nums.append", "nums.append\n"],
+    ["for a in b:\n    ", "break", "break\n"],
+    // plain text: new line
+    ["", "# then sort", "# then sort\n"],
+    ["", "s = 'a sort", "s = 'a sort\n"],
+  ];
+  for (const [start, typed, want] of cases) {
+    assert.equal(await typeThen(start, typed, "Enter"), want, typed);
+  }
+  assert.equal(await typeThen("", "x = le", "Tab"), "x = len()"); // no AI text: Tab picks it too
+  const second = await typeThen("", "x = ma", "ArrowDown", "Enter");
+  assert.match(second, /^x = \w+(\(\))?$/);
+  assert.notEqual(second, await typeThen("", "x = ma", "Enter"));
+  assert.equal(await typeThen("", "# sort", "ArrowDown", "Enter").then((v) => v.includes("\n")), false); // chosen on purpose
+  assert.equal(await typeThen("", "x = le", "Escape", "Enter"), "x = le\n");
 });
 
 test("AI suggestions: options, reuse and errors", async (t) => {

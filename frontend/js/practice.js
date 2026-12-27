@@ -162,7 +162,9 @@ function handlePracticeMessage(msg) {
           const staticItems = filterCompletionItems(ctx.pool, ctx.prefix, ctx.allowEmpty || String(ctx.prefix||"").length > 0);
           const items = mergeSuggestItems(staticItems, suggestDynamicItems);
           if (items.length) {
-            suggestIndex = 0;
+            // More hints arrived: keep the one the student already moved to.
+            const chosen = suggestPicked && suggestItems[suggestIndex] ? suggestItems[suggestIndex].name : "";
+            suggestIndex = Math.max(0, items.findIndex((item) => item.name === chosen));
             renderSuggest(items, ctx.prefix.length, target);
           }
         }
