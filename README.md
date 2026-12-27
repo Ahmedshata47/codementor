@@ -11,23 +11,44 @@ CodeMentor helps students think through programming problems, learn the right bu
 
 ## What the website includes
 - **AI coaching chat** for step-by-step problem solving (no full code answers).
-- **Code Practice lab** for Python, Dart, Flutter, and C#.
+- **Code Practice lab** for Python, Dart, Flutter, and C#, with optional AI suggestions while typing.
 - **Google sign-in + allowlist** access control.
 - **GitHub export** for pushing practice files.
 - **Responsive IEEE CS MNU branded UI** for desktop and mobile.
 
 Powered by NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b` backend-configurable), deployed with **FastAPI on Render** (backend) and a static frontend on **Vercel**.
 
-## How the "never any code" promise is enforced (3 layers)
+## How the "coach, not code writer" rule works in the chat
 
 | Layer | Where | What it does |
 | --- | --- | --- |
 | 1. Strict system prompt | `backend/main.py` | The model is told to coach, name built-ins, describe bugs in words, and refuse requests for code — including pseudo-code and "just an example". |
 | 2. Streaming code filter | `backend/guard.py` | `CodeFenceFilter` runs on the token stream itself: fenced ``` blocks (even split across chunks, even unterminated) are stripped and replaced with a note. The reasoning/"thinking" stream is filtered too. |
-| 3. Secret key | Render env vars | `NVIDIA_API_KEY` lives only server-side; the browser talks to your backend, never to NVIDIA directly. |
 
 Naming built-ins in inline backticks (`enumerate()`, `dict.get()`) is allowed
-on purpose — that's the product. What's stripped is runnable code.
+on purpose — that's the product.
+
+**The limit:** the filter catches code *blocks*. Code written as plain lines,
+without a fence, is only prevented by the system prompt.
+
+`NVIDIA_API_KEY` lives only on the server; the browser talks to your backend,
+never to NVIDIA directly.
+
+## AI suggestions in the practice lab
+
+While a student types, the lab can suggest the next bit of code in grey.
+**Tab** accepts it, **→** accepts it when the hint list is open too, **Esc**
+hides it, and **Enter** always gives a new line. "AI rules" sets the style:
+
+| Style | What it suggests |
+| --- | --- |
+| **Coach** (default) | The rest of the current line, never more |
+| **Built-ins only** | Only calls to standard functions and methods. For Python the server checks this; for other languages it is only asked of the model |
+| **Copilot** | Up to a short block. This does write code for the student |
+| **Off** | Nothing |
+
+The logic is in `backend/completion.py`. The code near the cursor is sent to
+NVIDIA, or to Groq when a Groq model is picked.
 
 ## Project structure
 
@@ -38,14 +59,24 @@ codementor/
 ├── backend/                 # deployed on Render
 │   ├── main.py              # FastAPI app, NVIDIA streaming, system prompt
 │   ├── guard.py             # the streaming no-code filter
+│   ├── completion.py        # AI suggestions: prompt and clean-up of the answer
 │   ├── requirements.txt
-│   └── tests/
-│       ├── test_guard.py    # 10 filter unit tests
-│       └── test_api.py      # API smoke test with a mocked model stream
+│   └── tests/               # filter, AI suggestions and API (model is mocked)
 ├── frontend/                # deployed on Vercel (static, no build step)
 │   ├── index.html
 │   ├── styles.css
-│   └── app.js               # SSE streaming, thinking panel, markdown-lite
+│   ├── pyodide-worker.js    # runs Python in the browser
+│   └── js/                  # loaded in the order listed in index.html
+│       ├── state.js         # settings, shared state, saved data
+│       ├── chat.js          # messages and conversations
+│       ├── practice.js      # running code
+│       ├── github.js        # GitHub export
+│       ├── auth.js          # Google sign-in
+│       ├── notebook.js      # Python notebook
+│       ├── send.js          # sending a message, reading the stream
+│       ├── hint-data.js     # built-ins shown in the hint popup
+│       └── completion.js    # hint popup, AI suggestions, editor keys
+├── frontend-tests/          # browser tests (headless Chrome, fake backend)
 └── tools/
     └── mock_server.py       # try the UI with no API key (canned response)
 ```
@@ -82,8 +113,9 @@ git push -u origin main
 1. Go to <https://dashboard.render.com> → **New** → **Blueprint**.
 2. Select your `codementor` repo. Render reads `render.yaml` and proposes one
    web service: `codementor-api`.
-3. Because `NVIDIA_API_KEY` is marked `sync: false`, Render asks you for it —
-   paste the `nvapi-…` key there.
+3. Render asks for the values marked `sync: false`. Fill in at least
+   `NVIDIA_API_KEY` (your `nvapi-…` key). Sign-in is on by default, so also set
+   the three values in **Step 3b**, or nobody can get in.
 4. Click **Apply** / **Deploy** and wait for the service to go **Live** (a few
    minutes on the free plan).
 5. Note your URL, e.g. `https://codementor-api.onrender.com`, and test it:
@@ -92,16 +124,32 @@ git push -u origin main
    https://codementor-api.onrender.com/api/health
    ```
 
-   Expected: `{"status":"ok","model":"nvidia/nemotron-3.5-lightning-30b-a3b","api_key_set":true}`
+   Expected: `"status":"ok"`, `"api_key_set":true`, `"auth_configured":true` and
+   `"sessions_survive_restart":true`.
 
    Bonus: `https://codementor-api.onrender.com/docs` is a live Swagger UI.
 
 > **Free-plan note:** Render sleeps the service after ~15 minutes idle. The
 > first message after a nap takes ~30–60 s (cold start); later replies are fast.
 
+## Step 3b — Sign-in and other settings
+
+Set these in Render → `codementor-api` → **Environment**:
+
+| Variable | Needed | What it is |
+| --- | --- | --- |
+| `REQUIRE_AUTH` | – | `1` (default): only allowed people can use the app. `0`: open to everyone, on your API key |
+| `GOOGLE_CLIENT_ID` | for sign-in | Google Cloud → APIs & Services → Credentials → OAuth client ID (Web). Add your Vercel URL as an *authorized JavaScript origin* and `https://<backend>/api/auth/google/callback` as an *authorized redirect URI* |
+| `ALLOWED_EMAILS` | for sign-in | Comma-separated Google addresses that may sign in. Removing one ends that session at once |
+| `FRONTEND_URL` | for sign-in | Your Vercel URL. Sign-in sends people back here |
+| `SESSION_SECRET` | recommended | Signs logins so they last 7 days, also when the server restarts. `render.yaml` creates it. If it is missing, make one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it signs everyone out |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | for GitHub export | GitHub → Settings → Developer settings → OAuth Apps. Callback URL: `https://<backend>/auth/github/callback` |
+| `BACKEND_BASE_URL` | for GitHub export | Your Render URL |
+| `GROQ_API_KEY` | optional | Turns on the Groq models under "AI rules" |
+
 ## Step 4 — Point the frontend at your backend
 
-In `frontend/app.js`, update `DEFAULT_BACKEND_URL` to your Render URL:
+In `frontend/js/state.js`, update `DEFAULT_BACKEND_URL` to your Render URL:
 
 ```js
 const DEFAULT_BACKEND_URL = "https://codementor-api.onrender.com";
@@ -110,7 +158,7 @@ const DEFAULT_BACKEND_URL = "https://codementor-api.onrender.com";
 Commit and push:
 
 ```bash
-git add frontend/app.js
+git add frontend/js/state.js
 git commit -m "Point frontend at Render backend"
 git push
 ```
@@ -159,21 +207,21 @@ which is fine for local dev but sloppy for production.
 cd backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-export NVIDIA_API_KEY=nvapi-…                        # Windows: set NVIDIA_API_KEY=nvapi-…
+export NVIDIA_API_KEY=nvapi-…                        # PowerShell: $env:NVIDIA_API_KEY="nvapi-…"
+export REQUIRE_AUTH=0                                # PowerShell: $env:REQUIRE_AUTH="0"  (no Google sign-in locally)
 python -m uvicorn main:app --reload --port 8000
 ```
 
-**Frontend** (terminal 2) — then open <http://localhost:5500>:
+**Frontend** (terminal 2) — then open
+<http://localhost:5500/?api=http://localhost:8000>:
 
 ```bash
 cd frontend
 python -m http.server 5500
 ```
 
-By default the frontend points at the hosted Render URL (`DEFAULT_BACKEND_URL`
-in `frontend/app.js`). On `localhost` / `127.0.0.1` only, you can override the
-backend per visit with `http://localhost:5500/?api=http://localhost:8000`
-(this override is ignored on deployed origins for security).
+Without `?api=…` the page uses the hosted Render URL (`DEFAULT_BACKEND_URL` in
+`frontend/js/state.js`). The override only works on `localhost` / `127.0.0.1`.
 
 **Without an API key** — try the UI against a canned response that includes a
 real fenced code block, so you can watch the filter strip it:
@@ -186,8 +234,13 @@ python tools/mock_server.py        # then open http://127.0.0.1:8077
 
 ```bash
 cd backend
-python tests/test_guard.py    # 10 filter tests incl. split-chunk + random chunking
-python tests/test_api.py      # SSE pipeline, code stripped, request shape
+python tests/test_guard.py        # the code filter
+python tests/test_completion.py   # AI suggestions
+python tests/test_api.py          # chat, sign-in, sessions, request shape
+
+cd ../frontend-tests              # needs Node.js and Google Chrome
+npm ci
+npm test
 ```
 
 ---
@@ -196,8 +249,10 @@ python tests/test_api.py      # SSE pipeline, code stripped, request shape
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Browser console: `Failed to fetch` | Backend asleep (free plan) or wrong `BACKEND_URL` | Wait ~60 s and retry; check the `/api/health` URL; re-check the const in `app.js` |
+| Browser console: `Failed to fetch` | Backend asleep (free plan) or wrong `BACKEND_URL` | Wait ~60 s and retry; check the `/api/health` URL; re-check the const in `js/state.js` |
 | Browser console: CORS error | `ALLOWED_ORIGINS` doesn't include your Vercel domain | Step 6 |
+| Login page: `Google sign-in is not configured` | `REQUIRE_AUTH` is on but the Google settings are missing | Step 3b |
+| Everyone is signed out after a pause | `SESSION_SECRET` is missing, so logins end when Render sleeps | Step 3b; `/api/health` shows `sessions_survive_restart` |
 | Error bubble: `NVIDIA_API_KEY is not set` | Env var missing on Render | Render → Environment → add key → Save (redeploys) |
 | Error bubble: `Upstream error: 401/403` | Invalid or expired NVIDIA key | Regenerate on build.nvidia.com, update on Render |
 | Thinking panel never appears | The model didn't emit reasoning tokens for that prompt | Normal occasionally; keep `enable_thinking: true` (default) |
@@ -210,5 +265,7 @@ python tests/test_api.py      # SSE pipeline, code stripped, request shape
   `MAX_TOKENS` (16384), `REASONING_BUDGET` (16384) — or edit the constants in
   `backend/main.py`. Any NIM chat model ID works.
 - **Coach personality:** edit `SYSTEM_PROMPT` in `backend/main.py`.
-- **Starter prompts:** `STARTERS` in `frontend/app.js`.
+- **Starter prompts:** `STARTERS` in `frontend/js/state.js`.
+- **AI suggestions:** `COMPLETION_MODEL` and `COMPLETION_INSTRUCTIONS` env vars; prompts and
+  examples in `backend/completion.py`.
 - **Look & feel:** `frontend/styles.css` (dark theme variables at the top).
