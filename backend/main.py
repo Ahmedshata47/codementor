@@ -78,7 +78,7 @@ ALLOWED_COMPLETION_MODELS = {
     "openai/gpt-oss-20b": {"provider": "groq", "model": "openai/gpt-oss-20b", "label": "GPT-OSS 20B (Groq)"},
     "openai/gpt-oss-120b": {"provider": "groq", "model": "openai/gpt-oss-120b", "label": "GPT-OSS 120B (Groq)"},
 }
-COMPLETION_TIMEOUT = 20.0  # seconds; a later suggestion is of no use to someone typing
+COMPLETION_TIMEOUT = 8.0  # seconds; a later suggestion is of no use to someone typing
 HISTORY_LIMIT = 40  # how many recent user/assistant messages go upstream
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "12000"))
 MAX_TOTAL_CHAT_CHARS = int(os.getenv("MAX_TOTAL_CHAT_CHARS", "60000"))
@@ -689,6 +689,8 @@ class CompleteRequest(BaseModel):
     mode: str = Field(DEFAULT_MODE, max_length=32)
     instructions: str = Field("", max_length=350)
     model: str = Field("", max_length=120)
+    variables: str = Field("", max_length=4000)
+    avoid: List[str] = Field(default_factory=list, max_length=4)
 
 
 @app.get("/")
@@ -772,42 +774,45 @@ async def _event_stream(client, messages: List[dict]) -> AsyncIterator[str]:
     yield _sse({"type": "done"})
 
 
-@app.post("/api/complete")
-async def complete(req: CompleteRequest, request: Request):
-    session_info = _require_app_auth(request)
-    _check_rate_limit("complete", _client_key(request, session_info), RATE_LIMIT_COMPLETE_RPM)
+_model_busy_until: dict = {}  # completion model id -> when to try it again
 
-    model_spec = ALLOWED_COMPLETION_MODELS.get(req.model.strip() or "default")
-    if model_spec is None:
-        raise HTTPException(status_code=400, detail="Unsupported completion model.")
-    if not req.prefix.strip():
-        return {"completion": ""}
 
-    lang = req.language.strip().lower()
-    if lang not in LANGUAGES:
-        lang = "python"
-    mode = req.mode.strip().lower()
-    if mode not in MODES:
-        mode = DEFAULT_MODE
-    # The clean-up step sees more code than the model does: it checks the syntax
-    # of the whole program, while the model only needs the nearby lines.
-    prefix = trim_context(req.prefix, 20000)
-    suffix = req.suffix[:1200]
-    rules = re.sub(r"[\x00-\x1f]+", " ", req.instructions or COMPLETION_INSTRUCTIONS)[:350].strip()
-    scope = completion_scope(prefix, lang) if mode == "copilot" else "line"
+def _models_to_try(chosen: str) -> List[str]:
+    """The chosen model, then others to use while it is over its limit.
 
-    kwargs = {
-        "messages": build_messages(lang, mode, scope, trim_context(prefix, 4000), suffix, rules),
-        "temperature": 0.15,
-        "top_p": 0.9,
-        "stop": stop_sequences(scope, lang),
-        "stream": False,
-        "timeout": COMPLETION_TIMEOUT,
+    Every student shares the limits of one API key, so a busy class reaches them
+    quickly. Each model has its own limit: moving on keeps suggestions coming.
+    """
+    ready_key = {
+        "nvidia": bool(os.getenv("NVIDIA_API_KEY", "").strip()),
+        "groq": bool(os.getenv("GROQ_API_KEY", "").strip()),
     }
-    if model_spec["provider"] == "groq":
+    others = [m for m, spec in ALLOWED_COMPLETION_MODELS.items() if m != chosen and ready_key[spec["provider"]]]
+    now = time.time()
+    free = [m for m in [chosen] + others if _model_busy_until.get(m, 0) <= now]
+    return (free or [chosen])[:3]
+
+
+def _rest_model(model: str, err: Exception) -> None:
+    """Leave a failing model alone for a while."""
+    seconds = 20.0
+    if isinstance(err, openai.RateLimitError):
+        try:
+            seconds = min(60.0, max(5.0, float(err.response.headers["retry-after"])))
+        except (KeyError, ValueError):
+            pass
+    elif isinstance(err, (openai.NotFoundError, openai.PermissionDeniedError)):
+        seconds = 600.0  # not a busy moment: this key cannot use the model
+    _model_busy_until[model] = time.time() + seconds
+
+
+async def _ask_completion_model(model: str, scope: str, request: dict):
+    spec = ALLOWED_COMPLETION_MODELS[model]
+    kwargs = dict(request)
+    if spec["provider"] == "groq":
         client = get_groq_client()
-        kwargs["model"] = model_spec["model"]
-        if model_spec["model"].startswith("qwen/"):
+        kwargs["model"] = spec["model"]
+        if spec["model"].startswith("qwen/"):
             kwargs["reasoning_effort"] = "none"
             kwargs["max_completion_tokens"] = COMPLETION_MAX_TOKENS[scope]
         else:
@@ -820,29 +825,81 @@ async def complete(req: CompleteRequest, request: Request):
         kwargs["max_tokens"] = COMPLETION_MAX_TOKENS[scope]
         if "nemotron" in COMPLETION_MODEL.lower() or "qwen3" in COMPLETION_MODEL.lower():
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+    if hasattr(client, "with_options"):
+        client = client.with_options(max_retries=0)  # another model is faster than waiting
+    answer = client.chat.completions.create(**kwargs)
+    return await answer if inspect.isawaitable(answer) else answer
 
-    try:
-        answer = client.chat.completions.create(**kwargs)
-        if inspect.isawaitable(answer):
-            answer = await answer
-        if not answer.choices:
-            return {"completion": ""}
-        choice = answer.choices[0]
-        text = clean_completion(
-            prefix, suffix, choice.message.content or "", lang, mode, scope,
-            cut_off=getattr(choice, "finish_reason", None) == "length",
-        )
-        return {"completion": text}
-    except openai.RateLimitError:
-        raise HTTPException(status_code=429, detail="This AI model is busy. Wait a moment or pick another one.")
-    except openai.APITimeoutError:
-        raise HTTPException(status_code=504, detail="This AI model took too long to answer.")
-    except (openai.NotFoundError, openai.PermissionDeniedError, openai.BadRequestError):
-        logger.exception("Completion model rejected the request")
-        raise HTTPException(status_code=502, detail="This AI model is not available. Pick another one.")
-    except Exception:
-        logger.exception("Completion request failed")
-        raise HTTPException(status_code=502, detail="Could not generate completion. Please try again.")
+
+@app.post("/api/complete")
+async def complete(req: CompleteRequest, request: Request):
+    session_info = _require_app_auth(request)
+    _check_rate_limit("complete", _client_key(request, session_info), RATE_LIMIT_COMPLETE_RPM)
+
+    chosen = req.model.strip() or "default"
+    if chosen not in ALLOWED_COMPLETION_MODELS:
+        raise HTTPException(status_code=400, detail="Unsupported completion model.")
+    if not req.prefix.strip():
+        return {"completion": "", "model": chosen}
+
+    lang = req.language.strip().lower()
+    if lang not in LANGUAGES:
+        lang = "python"
+    mode = req.mode.strip().lower()
+    if mode not in MODES:
+        mode = DEFAULT_MODE
+    # The clean-up step sees more code than the model does: it checks the syntax
+    # of the whole program, while the model only needs the nearby lines. A short
+    # prompt also leaves more room under the models' tokens-per-minute limits.
+    prefix = trim_context(req.prefix, 20000)
+    suffix = req.suffix[:1200]
+    rules = re.sub(r"[\x00-\x1f]+", " ", req.instructions or COMPLETION_INSTRUCTIONS)[:350].strip()
+    variables = re.sub(r"[<>]", "", req.variables)[:2000].strip()
+    avoid = [text[:800] for text in req.avoid if text.strip()]
+    scope = completion_scope(prefix, lang, suffix) if mode == "copilot" else "line"
+    model_request = {
+        "messages": build_messages(
+            lang, mode, scope, trim_context(prefix, 3000), suffix[:600], rules, variables, avoid
+        ),
+        "temperature": 0.7 if avoid else 0.15,
+        "top_p": 0.9,
+        "stop": stop_sequences(scope, lang),
+        "stream": False,
+        "timeout": COMPLETION_TIMEOUT,
+    }
+
+    started = time.time()
+    problem = None
+    for model in _models_to_try(chosen):
+        if problem and time.time() - started > COMPLETION_TIMEOUT / 2:
+            break  # too late to be useful
+        try:
+            answer = await _ask_completion_model(model, scope, model_request)
+            if not answer.choices:
+                return {"completion": "", "model": model}
+            choice = answer.choices[0]
+            text = clean_completion(
+                prefix, suffix, choice.message.content or "", lang, mode, scope,
+                cut_off=getattr(choice, "finish_reason", None) == "length", variables=variables,
+            )
+            if text.strip() in {seen.strip() for seen in avoid}:
+                text = ""
+            return {"completion": text, "model": model}
+        except HTTPException:
+            raise
+        except openai.APIError as err:
+            logger.warning("Completion model %s failed: %s", model, type(err).__name__)
+            _rest_model(model, err)
+            problem = problem or err
+        except Exception:
+            logger.exception("Completion request failed")
+            raise HTTPException(status_code=502, detail="Could not generate completion. Please try again.")
+
+    if isinstance(problem, openai.RateLimitError):
+        raise HTTPException(status_code=429, detail="The AI models are busy. Suggestions will be back in a moment.")
+    if isinstance(problem, openai.APITimeoutError):
+        raise HTTPException(status_code=504, detail="The AI model took too long to answer.")
+    raise HTTPException(status_code=502, detail="This AI model is not available. Pick another one.")
 
 
 def _fit_history(incoming: List[ChatMessage]) -> List[dict]:

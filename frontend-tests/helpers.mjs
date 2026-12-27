@@ -20,7 +20,7 @@ self.onmessage = ({ data }) => {
   post({ type: "running" });
   if (data.code.includes("input(")) post({ type: "prompt", text: "name: " });
   post({ type: "stdout", text: "run " + runs + "\\n" });
-  if (!data.code.includes("forever")) setTimeout(() => post({ type: "done" }), 150);
+  if (!data.code.includes("forever")) setTimeout(() => post({ type: "done", vars: "df: DataFrame, 3 rows, columns: age" }), 150);
 };`;
 
 const FAKE_GOOGLE = `window.google = { accounts: { id: {
@@ -41,7 +41,7 @@ after(async () => (await browserReady).close());
 
 /**
  * t: the test context, so everything is closed even when the test fails.
- * api: { "/path": (request body, request) => [status, object or sse()] }
+ * api: { "/path": (request body, request) => [status, object or sse()], or a promise of it }
  * Returns { page, open, calls, dialogs, gateShown }.
  */
 export async function openApp(t, { api = {}, auth = false, config = {}, storage = {} } = {}) {
@@ -62,7 +62,7 @@ export async function openApp(t, { api = {}, auth = false, config = {}, storage 
     const url = new URL(req.url, "http://localhost");
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => {
+    req.on("end", async () => {
       const send = (status, type, content) => {
         res.writeHead(status, {
           "Content-Type": type,
@@ -74,7 +74,7 @@ export async function openApp(t, { api = {}, auth = false, config = {}, storage 
       if (routes[url.pathname]) {
         const json = body ? JSON.parse(body) : null;
         calls.push({ path: url.pathname, body: json });
-        const [status, answer] = routes[url.pathname](json, req);
+        const [status, answer] = await routes[url.pathname](json, req);
         if (answer.type === "text/event-stream") return send(status, answer.type, answer.body);
         return send(status, "application/json", JSON.stringify(answer));
       }

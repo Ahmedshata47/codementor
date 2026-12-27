@@ -70,7 +70,8 @@ The website combines:
 - Typed code is saved in the browser for each account, so a refresh does not lose it.
 
 **AI suggestions**
-- Optional grey suggestions while typing: Tab accepts them, Esc hides them. Enter picks from the hint list.
+- Optional grey suggestions while typing: Tab takes all, Ctrl+→ one word, Alt+] shows another, Esc hides them. Enter picks from the hint list.
+- In a notebook, the AI also gets the names and types of the variables, never their values.
 - "AI rules" sets the style: Coach (one line, the default), Built-ins only, Copilot (multi-line) or Off.
 
 ---

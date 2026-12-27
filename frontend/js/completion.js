@@ -416,16 +416,13 @@ function acceptSuggest(idx = suggestIndex) {
   const target = activeSuggestInput || practiceCode;
   if (!item || !target) return;
   clearGhost();
-  const caret = target.selectionStart;
-  const start = caret - suggestPrefixLen;
-  const val = target.value;
-  target.value = val.slice(0, start) + item.insert + val.slice(target.selectionEnd);
-  const nextCaret = start + item.insert.length - (item.cursorBack || 0);
-  target.focus();
-  target.setSelectionRange(nextCaret, nextCaret);
-  saveCodeFrom(target);
-  if (target !== practiceCode) autoResizeCell(target);
+  const start = target.selectionStart - suggestPrefixLen;
+  target.setSelectionRange(start, target.selectionEnd);
+  typeText(target, item.insert);
+  const caret = start + item.insert.length - (item.cursorBack || 0);
+  target.setSelectionRange(caret, caret);
   hideSuggest();
+  scheduleGhost(target);
 }
 
 function requestPythonCompletions(ctx, target, allowEmpty) {
@@ -486,7 +483,7 @@ const KEYWORDS = {
 };
 KEYWORDS.flutter = KEYWORDS.dart;
 
-// True if the end of this code is inside a comment or a string.
+// Is the end of this code inside a "comment" or a string ("text")? Otherwise "".
 function insideCommentOrText(code, lang) {
   const comment = lang === "python" ? "#" : "//";
   let quote = "";
@@ -497,13 +494,13 @@ function insideCommentOrText(code, lang) {
       else if (code[i] === "\n" && quote.length === 1) quote = "";
     } else if (code.startsWith(comment, i)) {
       i = code.indexOf("\n", i);
-      if (i === -1) return true;
+      if (i === -1) return "comment";
     } else if (code[i] === '"' || code[i] === "'") {
       quote = code.startsWith(code[i].repeat(3), i) ? code[i].repeat(3) : code[i];
       i += quote.length - 1;
     }
   }
-  return Boolean(quote);
+  return quote ? "text" : "";
 }
 
 // Enter picks the highlighted hint only while a word is still being typed. The
@@ -568,16 +565,25 @@ function handleSuggestKeydown(e, target) {
   return false;
 }
 
-// ── Copilot Ghost-Text AI Completion ──────────────────────────────────────
-const GHOST_DEBOUNCE_MS = 380;
+// ── AI suggestions (grey text) ────────────────────────────────────────────
+// All students share the limits of one API key, so requests are used sparingly:
+// one at a time, none inside comments or strings, and an answer that arrives
+// late is still used when it fits what was typed in the meantime.
+const GHOST_WAIT_MS = 200;
+const GHOST_WAIT_IN_WORD_MS = 450; // more letters are probably coming
+const GHOST_TIMEOUT_MS = 10000;
+const GHOST_PAUSE_MS = 10000; // after an error, for example a reached limit
+const GHOST_MAX_OPTIONS = 4;
+const GHOST_CACHE_LIMIT = 40;
 let ghostTimer = null;
-let ghostController = null;
+let ghostFlight = null; // the request that is on its way
+let ghostPausedUntil = 0;
 let ghostText = "";
 let ghostCaret = 0;
 let ghostInput = null;
 let ghostSnapshot = "";
+let ghostOptions = []; // suggestions for this place, for Alt+] and Alt+[
 const ghostCache = new Map();
-const GHOST_CACHE_LIMIT = 40;
 
 function ghostCacheGet(key) {
   if (!ghostCache.has(key)) return null;
@@ -588,12 +594,9 @@ function ghostCacheGet(key) {
 }
 
 function ghostCacheSet(key, val) {
-  if (ghostCache.has(key)) ghostCache.delete(key);
+  ghostCache.delete(key);
   ghostCache.set(key, val);
-  if (ghostCache.size > GHOST_CACHE_LIMIT) {
-    const oldest = ghostCache.keys().next().value;
-    ghostCache.delete(oldest);
-  }
+  if (ghostCache.size > GHOST_CACHE_LIMIT) ghostCache.delete(ghostCache.keys().next().value);
 }
 
 function syncGhostScroll(target) {
@@ -601,51 +604,71 @@ function syncGhostScroll(target) {
   practiceGhostInner.style.transform = `translate3d(${-target.scrollLeft}px, ${-target.scrollTop}px, 0)`;
 }
 
-function clearGhost() {
-  clearTimeout(ghostTimer);
-  ghostTimer = null;
-  if (ghostController) {
-    try { ghostController.abort(); } catch (_) {}
-    ghostController = null;
-  }
-  const prevTarget = ghostInput;
+// Take the grey text away. A request on its way goes on: its answer may still fit.
+function hideGhost() {
+  const target = ghostInput;
   ghostText = "";
   ghostCaret = 0;
   ghostInput = null;
   ghostSnapshot = "";
-  if (practiceGhost) practiceGhost.classList.add("hidden");
-  if (practiceGhostPrefix) practiceGhostPrefix.textContent = "";
-  if (practiceGhostSuffix) practiceGhostSuffix.textContent = "";
-  if (prevTarget && prevTarget !== practiceCode) {
-    autoResizeCell(prevTarget);
+  ghostOptions = [];
+  practiceGhost.classList.add("hidden");
+  practiceGhost.classList.remove("shows-code");
+  practiceGhostPrefix.textContent = "";
+  practiceGhostSuffix.textContent = "";
+  practiceGhostRest.textContent = "";
+  if (target) {
+    target.classList.remove("is-ghosting");
+    if (target !== practiceCode) autoResizeCell(target);
   }
   updateSuggestFooter();
+}
+
+// Take the grey text away and forget about any request.
+function clearGhost() {
+  clearTimeout(ghostTimer);
+  ghostTimer = null;
+  if (ghostFlight) {
+    ghostFlight.controller.abort();
+    ghostFlight = null;
+  }
+  hideGhost();
+}
+
+function restOfLine(target, caret) {
+  return target.value.slice(caret).split("\n")[0];
 }
 
 function canShowGhostAt(target, caret) {
   if (!target || ghostMode === "off" || target.readOnly) return false;
   if (target.selectionStart !== target.selectionEnd || target.selectionStart !== caret) return false;
-  const restOfLine = target.value.slice(caret).split("\n")[0];
-  return restOfLine.trim() === "";
+  // At the end of a line, or with only closing brackets after the cursor.
+  return /^\s*[)\]}]*\s*[:;,]?\s*$/.test(restOfLine(target, caret));
 }
 
-function renderGhost(target, caret, completion) {
-  if (!practiceGhost || !practiceGhostPrefix || !practiceGhostSuffix) return;
+function renderGhost(target, caret, completion, options = [completion]) {
   if (!completion || !canShowGhostAt(target, caret)) {
-    clearGhost();
+    hideGhost();
     return;
   }
   const host = target.parentElement;
-  if (host && practiceGhost.parentElement !== host) {
-    host.appendChild(practiceGhost);
-  }
+  if (practiceGhost.parentElement !== host) host.appendChild(practiceGhost);
+  if (ghostInput && ghostInput !== target) ghostInput.classList.remove("is-ghosting");
   ghostInput = target;
   ghostCaret = caret;
   ghostText = completion;
   ghostSnapshot = target.value;
+  ghostOptions = options;
 
+  // A text box cannot make room for the suggestion. When there is code after the
+  // cursor, hide the box's own text and draw all of it, moved aside, behind it.
+  const after = target.value.slice(caret);
+  const drawAll = after.trim() !== "";
   practiceGhostPrefix.textContent = target.value.slice(0, caret);
   practiceGhostSuffix.textContent = completion;
+  practiceGhostRest.textContent = drawAll ? after : "";
+  practiceGhost.classList.toggle("shows-code", drawAll);
+  target.classList.toggle("is-ghosting", drawAll);
   practiceGhost.classList.remove("hidden");
   syncGhostScroll(target);
   updateSuggestFooter();
@@ -653,26 +676,26 @@ function renderGhost(target, caret, completion) {
   if (target !== practiceCode) {
     const cs = getComputedStyle(target);
     const padV = (parseFloat(cs.paddingTop) || 12) + (parseFloat(cs.paddingBottom) || 12);
-    const ghostH = (practiceGhostInner ? practiceGhostInner.offsetHeight : 0) + padV;
-    autoResizeCell(target, Math.ceil(ghostH));
+    autoResizeCell(target, Math.ceil(practiceGhostInner.offsetHeight + padV));
   }
 }
 
-function acceptGhost(target) {
-  if (!ghostText || ghostInput !== target) return false;
-  const completion = ghostText;
-  const caret = target.selectionStart;
-  const val = target.value;
-  target.value = val.slice(0, caret) + completion + val.slice(target.selectionEnd);
-  const nextCaret = caret + completion.length;
-  target.focus();
-  target.setSelectionRange(nextCaret, nextCaret);
+function nextWordOf(text) {
+  return (text.match(/^\s*(?:\w+|[^\w\s]+)/) || [text])[0];
+}
 
-  saveCodeFrom(target);
-  if (target !== practiceCode) autoResizeCell(target);
-  clearGhost();
+function acceptGhost(target, wordOnly = false) {
+  if (!ghostText || ghostInput !== target) return;
+  const all = ghostText;
+  const taken = wordOnly ? nextWordOf(all) : all;
+  typeText(target, taken); // the rest of the suggestion stays, see continueGhost()
   hideSuggest();
-  return true;
+  if (taken !== all) return;
+  if (ghostMode === "copilot" && !restOfLine(target, target.selectionStart).trim()) {
+    scheduleGhost(target, { nextLine: true });
+  } else {
+    clearGhost(); // this line is done: no request until the student goes on
+  }
 }
 
 function checkGhostCaret(target) {
@@ -685,80 +708,143 @@ function checkGhostCaret(target) {
 // The student typed the next letters of the suggestion: keep the rest of it.
 function continueGhost(target) {
   if (!ghostText || ghostInput !== target) return false;
-  const caret = target.selectionStart;
-  const typed = target.value.slice(ghostCaret, caret);
-  if (!typed || typed.length >= ghostText.length || !ghostText.startsWith(typed)) return false;
-  const expected = ghostSnapshot.slice(0, ghostCaret) + typed + ghostSnapshot.slice(ghostCaret);
-  if (target.value !== expected) return false;
-  renderGhost(target, caret, ghostText.slice(typed.length));
+  return showIfItFits(target, ghostCaret, ghostSnapshot, ghostText);
+}
+
+// Show `text`, suggested when the code was `snapshot`, minus what was typed since.
+function showIfItFits(target, caret, snapshot, text) {
+  const now = target.selectionStart;
+  const typed = target.value.slice(caret, now);
+  if (now < caret || target.value !== snapshot.slice(0, caret) + typed + snapshot.slice(caret)) return false;
+  if (!text.startsWith(typed) || text.length <= typed.length) return false;
+  renderGhost(target, now, text.slice(typed.length));
   return Boolean(ghostText);
 }
 
-function scheduleGhost(target) {
-  if (continueGhost(target)) return;
-  clearGhost();
-  if (!target || !canShowGhostAt(target, target.selectionStart)) return;
-
+// What to ask for this place. `lead` is text we add ourselves before the answer.
+function ghostQuestion(target, nextLine) {
   const caret = target.selectionStart;
-  const snapshot = target.value;
-  const prefix = getCodeContextBeforeCaret(target, caret).slice(-20000);
-  if (prefix.trim().length < 2) return;
-
-  const request = {
+  const lead = nextLine ? newLineAfter(target.value.slice(0, caret)) : "";
+  const prefix = getCodeContextBeforeCaret(target, caret) + lead;
+  if (prefix.trim().length < 2 || insideCommentOrText(prefix, practiceLang)) return null;
+  const body = {
     language: practiceLang,
-    prefix,
-    suffix: snapshot.slice(caret, caret + 1200),
+    prefix: prefix.slice(-20000),
+    suffix: target.value.slice(caret, caret + 1200),
     mode: ghostMode,
     instructions: ghostInstructions,
     model: usableGhostModel(),
+    variables: isNotebookActive() ? pythonVars : "",
   };
-  const body = JSON.stringify(request);
-  const cached = ghostCacheGet(body);
+  return { lead, body, key: JSON.stringify(body) };
+}
+
+function scheduleGhost(target, { nextLine = false } = {}) {
+  clearTimeout(ghostTimer);
+  if (continueGhost(target)) return;
+  hideGhost();
+  if (!target || !canShowGhostAt(target, target.selectionStart)) return;
+  const question = ghostQuestion(target, nextLine);
+  if (!question) return;
+
+  const cached = ghostCacheGet(question.key);
   if (cached !== null) {
-    if (cached) renderGhost(target, caret, cached);
+    if (cached) renderGhost(target, target.selectionStart, question.lead + cached);
     return;
   }
+  const inWord = !nextLine && /\w$/.test(question.body.prefix);
+  ghostTimer = setTimeout(() => askForGhost(target, question), inWord ? GHOST_WAIT_IN_WORD_MS : GHOST_WAIT_MS);
+}
 
-  const unchanged = () =>
-    document.activeElement === target && target.value === snapshot && target.selectionStart === caret;
+async function askForGhost(target, question) {
+  if (ghostFlight) {
+    ghostFlight.next = () => scheduleGhost(target); // asked again only if that answer does not fit
+    return;
+  }
+  if (document.activeElement !== target) return;
+  const { selectionStart: caret, value: snapshot } = target;
+  const flight = await sendGhostRequest(question.body);
+  if (!flight) return;
+  if (flight.text !== null) ghostCacheSet(question.key, flight.text);
+  const fits = flight.text && document.activeElement === target
+    && showIfItFits(target, caret, snapshot, question.lead + flight.text);
+  if (!fits && flight.next) flight.next();
+}
 
-  ghostTimer = setTimeout(async () => {
-    if (!unchanged()) return;
-    const controller = new AbortController();
-    ghostController = controller;
-    const headers = { "Content-Type": "application/json" };
-    if (appSession) headers.Authorization = "Bearer " + appSession;
-
-    try {
-      const res = await fetch(BACKEND_URL + "/api/complete", {
-        method: "POST", headers, signal: controller.signal, body,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setGhostProblem(res.status === 401
-          ? "Sign in again to use AI suggestions."
-          : errorText(data.detail, "AI suggestions are not working right now."));
-        return;
-      }
+// Returns null when nothing was sent, or when nobody waits for the answer any more.
+async function sendGhostRequest(body) {
+  if (ghostFlight || Date.now() < ghostPausedUntil) return null;
+  const flight = { controller: new AbortController(), next: null, text: null };
+  ghostFlight = flight;
+  const timeout = setTimeout(() => flight.controller.abort(), GHOST_TIMEOUT_MS);
+  const headers = { "Content-Type": "application/json" };
+  if (appSession) headers.Authorization = "Bearer " + appSession;
+  try {
+    const res = await fetch(BACKEND_URL + "/api/complete", {
+      method: "POST", headers, signal: flight.controller.signal, body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      flight.text = typeof data.completion === "string" ? data.completion : "";
       setGhostProblem("");
-      const text = typeof data.completion === "string" ? data.completion : "";
-      ghostCacheSet(body, text);
-      if (text && ghostController === controller && unchanged()) renderGhost(target, caret, text);
-    } catch (_) {
-      // Aborted or offline: silently stay out of the way
-    } finally {
-      if (ghostController === controller) ghostController = null;
+      setGhostModelUsed(data.model || body.model, body.model);
+    } else {
+      ghostPausedUntil = Date.now() + GHOST_PAUSE_MS;
+      setGhostProblem(res.status === 401
+        ? "Sign in again to use AI suggestions."
+        : errorText(data.detail, "AI suggestions are not working right now."));
     }
-  }, GHOST_DEBOUNCE_MS);
+  } catch (_) {
+    // Cancelled, too slow or offline: silently stay out of the way
+  }
+  clearTimeout(timeout);
+  if (ghostFlight !== flight) return null;
+  ghostFlight = null;
+  return flight;
+}
+
+// Alt+] and Alt+[: move through suggestions, and ask for a new one at the end.
+async function otherGhost(target, step) {
+  const caret = target.selectionStart;
+  const snapshot = target.value;
+  const options = ghostInput === target ? ghostOptions : [];
+  const index = options.indexOf(ghostText) + step;
+  if (index >= 0 && index < options.length) {
+    renderGhost(target, caret, options[index], options);
+    return;
+  }
+  if (step < 0 || options.length >= GHOST_MAX_OPTIONS || ghostFlight || !canShowGhostAt(target, caret)) return;
+  const question = ghostQuestion(target, ghostText.startsWith("\n"));
+  if (!question) return;
+  clearTimeout(ghostTimer);
+  setPracticeState("Looking for another suggestion…", "busy");
+  const flight = await sendGhostRequest({ ...question.body, avoid: options.map((text) => text.trim()) });
+  if (!flight || target.value !== snapshot || target.selectionStart !== caret) {
+    if (!ghostProblem) setPracticeState("Ready");
+    return;
+  }
+  if (flight.text === null) return;
+  setPracticeState(flight.text ? "Ready" : "No other suggestion");
+  if (flight.text) renderGhost(target, caret, question.lead + flight.text, [...options, question.lead + flight.text]);
 }
 
 function handleGhostKeydown(e, target) {
+  if (e.altKey && !e.ctrlKey && (e.code === "BracketRight" || e.code === "BracketLeft")) {
+    e.preventDefault();
+    otherGhost(target, e.code === "BracketRight" ? 1 : -1);
+    return true;
+  }
   if (!ghostText || ghostInput !== target) return false;
   const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
   // Enter is left alone on purpose: it never inserts AI text.
   if (plain && e.key === "Tab") {
     e.preventDefault();
     acceptGhost(target);
+    return true;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "ArrowRight") {
+    e.preventDefault();
+    acceptGhost(target, true);
     return true;
   }
   if (e.key === "Escape") {
@@ -772,9 +858,73 @@ function handleGhostKeydown(e, target) {
 
 // Insert text the way typing does, so Ctrl+Z still works.
 function typeText(target, text) {
-  if (document.execCommand("insertText", false, text)) return;
+  // Moving the cursor away and back starts a new undo step. Otherwise one Ctrl+Z
+  // removes the suggestion together with everything typed before it.
+  const { selectionStart, selectionEnd } = target;
+  target.setSelectionRange(0, 0);
+  target.setSelectionRange(selectionStart, selectionEnd);
+  if (document.execCommand(text ? "insertText" : "delete", false, text)) return;
   target.setRangeText(text, target.selectionStart, target.selectionEnd, "end");
   target.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function indentUnit() {
+  return practiceLang === "dart" || practiceLang === "flutter" ? "  " : "    ";
+}
+
+const PYTHON_BLOCK_START =
+  /^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with|match|case)\b.*:\s*(?:#.*)?$/;
+
+// The line break and indentation to insert when a new line starts after this code.
+function newLineAfter(before) {
+  const line = before.split("\n").pop();
+  const indent = line.match(/^[ \t]*/)[0];
+  const inside = insideCommentOrText(before, practiceLang);
+  if (inside === "text") return "\n" + indent;
+  const python = practiceLang === "python";
+  const opens = (python && PYTHON_BLOCK_START.test(line)) || (!inside && /[([{]\s*$/.test(line));
+  if (opens) return "\n" + indent + indentUnit();
+  if (python && /^\s*(?:return|break|continue|pass|raise)\b/.test(line) && !/[,\\]\s*$/.test(line)) {
+    return "\n" + indent.slice(indentUnit().length); // nothing can follow in this block
+  }
+  return "\n" + indent;
+}
+
+// Enter keeps the indentation, Backspace removes a whole step of it, and a
+// closing bracket on an empty line moves back to where its block started.
+function handleTypingKeydown(e, target) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || target.readOnly) return false;
+  const { selectionStart: start, selectionEnd: end, value } = target;
+  const before = value.slice(0, start);
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const text = newLineAfter(before);
+    const pair = before.slice(-1) + value.slice(end, end + 1);
+    if (["()", "[]", "{}"].includes(pair)) {
+      typeText(target, text + "\n" + before.split("\n").pop().match(/^[ \t]*/)[0]);
+      target.setSelectionRange(start + text.length, start + text.length);
+      scheduleGhost(target);
+    } else {
+      typeText(target, text);
+    }
+    return true;
+  }
+  const line = before.split("\n").pop();
+  if (start !== end || !line || line.trim()) return false; // only on the spaces before the code
+  const step = line.length % indentUnit().length || indentUnit().length;
+  if (e.key === "Backspace" && /^ +$/.test(line) && step > 1) {
+    e.preventDefault();
+    target.setSelectionRange(start - step, start);
+    typeText(target, "");
+    return true;
+  }
+  if (/^[)\]}]$/.test(e.key) && line.length >= indentUnit().length && !insideCommentOrText(before, practiceLang)) {
+    e.preventDefault();
+    target.setSelectionRange(start - indentUnit().length, start);
+    typeText(target, e.key);
+    return true;
+  }
+  return false;
 }
 
 // Tab indents and Shift+Tab un-indents. Esc closes the window, so keyboard users
@@ -782,7 +932,7 @@ function typeText(target, text) {
 function handleIndentKeydown(e, target) {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || target.readOnly) return false;
   e.preventDefault();
-  const unit = practiceLang === "dart" || practiceLang === "flutter" ? "  " : "    ";
+  const unit = indentUnit();
   const { selectionStart: start, selectionEnd: end, value } = target;
   const lineStart = value.lastIndexOf("\n", start - 1) + 1;
   if (!e.shiftKey && !value.slice(start, end).includes("\n")) {
@@ -849,7 +999,8 @@ practiceCode.addEventListener("keydown", (e) => {
   }
   if (handleSuggestKeydown(e, practiceCode)) return;
   if (handleGhostKeydown(e, practiceCode)) return;
-  handleIndentKeydown(e, practiceCode);
+  if (handleIndentKeydown(e, practiceCode)) return;
+  handleTypingKeydown(e, practiceCode);
 });
 practiceCode.addEventListener("keyup", (e) => {
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
@@ -872,6 +1023,7 @@ let ghostMode = (() => {
   return practiceHintsEnabled ? "coach" : "off";
 })();
 let ghostProblem = "";
+let ghostNote = "";
 let ghostInstructions = readStore(GHOST_RULES_KEY, "");
 
 function isUsableModel(model) {
@@ -882,6 +1034,15 @@ function isUsableModel(model) {
 function usableGhostModel() {
   const model = (authConfig.completion_models || []).find((m) => m.id === ghostModel);
   return model && isUsableModel(model) ? model.id : "default";
+}
+
+// Say so when the server answered with another model than the chosen one.
+function setGhostModelUsed(used, chosen) {
+  const model = (authConfig.completion_models || []).find((m) => m.id === used);
+  const note = used !== chosen && model ? "Chosen model is busy, using " + model.label : "";
+  if (note === ghostNote) return;
+  ghostNote = note;
+  syncGhostRulesUi();
 }
 
 function setGhostProblem(message) {
@@ -906,7 +1067,7 @@ function syncGhostRulesUi() {
   if (ghostInstructionsInput && ghostInstructionsInput.value !== ghostInstructions) {
     ghostInstructionsInput.value = ghostInstructions;
   }
-  if (ghostRulesHint) ghostRulesHint.textContent = ghostProblem || "Tab takes the AI text, Enter picks a hint";
+  if (ghostRulesHint) ghostRulesHint.textContent = ghostProblem || ghostNote || "Tab: take it · Ctrl+→: one word · Alt+]: another";
   if (practiceRulesBtn) {
     const customized = usableGhostModel() !== "default" || ghostMode !== "coach" || Boolean(ghostInstructions.trim());
     practiceRulesBtn.textContent = customized ? "AI rules •" : "AI rules";

@@ -1083,7 +1083,12 @@ textarea:focus { border-color: var(--accent-bright); box-shadow: 0 0 0 3px rgba(
 .practice-ghost.hidden { display: none; }
 .nb-editor-wrap .practice-ghost { padding: 12px 16px; }
 .ghost-inner { display: inline-block; min-width: 100%; will-change: transform; }
-.ghost-prefix { color: transparent; }
+.ghost-prefix, .ghost-rest { color: transparent; }
+/* With code after the cursor, the whole text is drawn here and hidden in the box. */
+.practice-ghost.shows-code { color: #dceaff; }
+.nb-editor-wrap .practice-ghost.shows-code { color: #e7f0fb; }
+.shows-code .ghost-prefix, .shows-code .ghost-rest { color: inherit; }
+.practice-code.is-ghosting, .nb-cell-code.is-ghosting { color: transparent; caret-color: #e7f0fb; }
 .ghost-suffix { color: rgba(151, 169, 192, 0.52); }
 .practice-code {
   position: relative; z-index: 2;

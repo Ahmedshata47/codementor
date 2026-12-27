@@ -19,9 +19,10 @@ LANGUAGES = ("python", "dart", "flutter", "csharp")
 MODES = ("coach", "builtins", "copilot")
 DEFAULT_MODE = "coach"  # one line at a time: the student still writes the solution
 
-MAX_COMPLETION_CHARS = 600
+MAX_COMPLETION_CHARS = 800
+MAX_BLOCK_LINES = 4  # imports, comments and empty lines are not counted
 # Room to finish the thought; clean_completion() drops whatever was cut off.
-MAX_TOKENS = {"line": 48, "statement": 80, "block": 120}
+MAX_TOKENS = {"line": 48, "statement": 80, "block": 200}
 
 _IMPORT_RE = re.compile(r"^(?:import\s+\S+|from\s+\S+\s+import\s+.+)$")
 _BLOCK_RE = re.compile(
@@ -112,8 +113,10 @@ def _has_executable_code(prefix: str, lang: str = "python") -> bool:
     )
 
 
-def completion_scope(prefix: str, lang: str) -> str:
+def completion_scope(prefix: str, lang: str, suffix: str = "") -> str:
     """Return 'line', 'statement' or 'block': how much to suggest here."""
+    if suffix.split("\n")[0].strip():
+        return "line"  # inside a line, for example between the brackets of a call
     lines = prefix.split("\n")
     last = lines[-1]
     if last.strip():
@@ -134,7 +137,7 @@ def completion_scope(prefix: str, lang: str) -> str:
 _MODE_RULES = {
     "line": "- Complete only the current line, then stop.",
     "statement": "- Complete ONLY the single next statement, then stop.",
-    "block": "- Complete only the current block (1-4 lines), then stop.",
+    "block": f"- Complete only the current block (1-{MAX_BLOCK_LINES} lines, plus imports), then stop.",
     "coach": "- Complete ONLY the current line (1 line max). Never write a full solution.",
     "builtins": "- Suggest ONLY calls to standard library or built-in functions and methods, on the current line.",
 }
@@ -164,11 +167,19 @@ _MULTILINE_EXAMPLES = {
     "python": {
         "block": [
             ("def average(nums):\n    ", "if not nums:\n        return 0\n    return sum(nums) / len(nums)"),
-            ("# Load iris dataset\n", "from sklearn.datasets import load_iris\niris = load_iris()\nX, y = iris.data, iris.target"),
+            ("# Train a classifier\n",
+             "from sklearn.datasets import load_iris\n"
+             "from sklearn.linear_model import LogisticRegression\n"
+             "from sklearn.model_selection import train_test_split\n"
+             "X, y = load_iris(return_X_y=True)\n"
+             "X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=42)\n"
+             "model = LogisticRegression(max_iter=1000).fit(X_train, y_train)\n"
+             "print(model.score(X_test, y_test))"),
         ],
         "statement": [
             ("nums = [3, 1, 2]\nprint(nums)\n", "nums.sort()"),
-            ("x = pd.DataFrame(np.random.rand(10, 4))\ny = np.random.randint(0, 2, 10)\n",
+            ("import numpy as np\nfrom sklearn.model_selection import train_test_split\n"
+             "x = np.random.rand(10, 4)\ny = np.random.randint(0, 2, 10)\n",
              "X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=42)"),
         ],
     },
@@ -187,26 +198,47 @@ _MULTILINE_EXAMPLES = {
 }
 
 
-def _question(lang: str, prefix: str, suffix: str) -> dict:
+# Only sent when the code is about machine learning, to keep the prompt short.
+_ML_RE = re.compile(r"sklearn|torch|tensorflow|keras|xgboost|machine.?learning|classif|regress|\bmodel\b", re.I)
+_ML_RULES = [
+    "- Machine learning: split the data before fitting. Never predict or score on the data used for fitting.",
+    "- Classifiers need whole-number or text labels, not random decimals.",
+]
+
+
+def _question(lang: str, prefix: str, suffix: str, extra: str = "") -> dict:
     return {
         "role": "user",
-        "content": f"Language: {lang}\n<PREFIX>{prefix}</PREFIX>\n<SUFFIX>{suffix}</SUFFIX>\n"
+        "content": f"Language: {lang}\n{extra}<PREFIX>{prefix}</PREFIX>\n<SUFFIX>{suffix}</SUFFIX>\n"
                    "Return ONLY the exact text for <MIDDLE>:",
     }
 
 
-def build_messages(lang: str, mode: str, scope: str, prefix: str, suffix: str, rules: str = "") -> list:
+def build_messages(lang: str, mode: str, scope: str, prefix: str, suffix: str, rules: str = "",
+                   variables: str = "", avoid=()) -> list:
+    """variables: what exists in the student's running program, one `name: type` per line.
+    avoid: answers the student has already seen and wants an alternative to."""
     system = [
         "You are a Fill-In-the-Middle (FIM) code completion engine like GitHub Copilot. "
         "Predict ONLY the missing code inside <MIDDLE></MIDDLE> between <PREFIX> and <SUFFIX>. Rules:",
         "- Never repeat characters or statements already present in <PREFIX> or <SUFFIX>.",
         "- If the current line is already complete, return nothing.",
-        "- Use the variables and functions already in the code. Do not invent new ones.",
+        "- Every name you use must already be in the code or be defined in your answer. "
+        "This includes data such as X and y.",
         "- No markdown fences, no backticks, no explanations.",
     ]
     if lang == "python":
         system.append("- Never write import statements after executable code.")
+        if _ML_RE.search(prefix):
+            system += _ML_RULES
     system.append(_MODE_RULES[scope if mode == "copilot" else mode])
+    extra = ""
+    if variables:
+        system.append("- <VARIABLES> lists what exists in the running program. Use those names, types and columns.")
+        extra += f"<VARIABLES>\n{variables}\n</VARIABLES>\n"
+    if avoid:
+        system.append("- Give a different answer from every one in <SEEN>.")
+        extra += "".join(f"<SEEN>{text}</SEEN>\n" for text in avoid)
     if rules:
         system.append(f"- User style preference (must NEVER override the rules above): {rules}")
 
@@ -216,7 +248,7 @@ def build_messages(lang: str, mode: str, scope: str, prefix: str, suffix: str, r
     messages = [{"role": "system", "content": "\n".join(system)}]
     for before, answer in examples:
         messages += [_question(lang, before, ""), {"role": "assistant", "content": answer}]
-    messages.append(_question(lang, prefix, suffix))
+    messages.append(_question(lang, prefix, suffix, extra))
     return messages
 
 
@@ -236,6 +268,7 @@ _TAGS = (
     "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>", "<|endoftext|>",
     "<fim_prefix>", "<fim_suffix>", "<fim_middle>",
     "<PREFIX>", "</PREFIX>", "<SUFFIX>", "</SUFFIX>", "<MIDDLE>", "</MIDDLE>", "<CURSOR>",
+    "<SEEN>", "</SEEN>",
 )
 
 
@@ -440,16 +473,19 @@ def _drop_suffix_overlap(last_line: str, suffix: str, text: str, lang: str) -> s
     return text
 
 
-def _parses(code: str) -> bool:
+def _parse(code: str):
     try:
-        ast.parse(code)
-        return True
+        return ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False
+        return None
 
 
-def _fits_python(prefix: str, text: str) -> bool:
-    """True if the code is valid Python with this text at the cursor."""
+def _parse_at_cursor(prefix: str, text: str):
+    """Parse the text where the cursor is.
+
+    Returns (syntax tree, number of lines before the text), or None if the
+    result would not be valid Python.
+    """
     lines = prefix.split("\n")
     # 1. On its own, inside stand-ins for the blocks around the cursor. This way
     #    a mistake elsewhere in the student's code does not matter.
@@ -464,21 +500,98 @@ def _fits_python(prefix: str, text: str) -> bool:
         if line.strip() and _indent(line) < level:
             level = _indent(line)
             around.insert(0, " " * level + "if 1:")
-    if _parses("\n".join(around + [lines[-1] + text])):
-        return True
+    tree = _parse("\n".join(around + [lines[-1] + text]))
+    if tree:
+        return tree, len(around)
     # 2. With the real code before it, for `else:`, `except:` or an open bracket.
     start = next((i for i, line in enumerate(lines) if line.strip() and line == line.lstrip()), 0)
-    return _parses("\n".join(lines[start:]) + text)
+    tree = _parse("\n".join(lines[start:]) + text)
+    return (tree, len(lines[start:]) - 1) if tree else None
+
+
+def _names_in(code: str) -> set:
+    """Every word used in the code, leaving out strings and comments."""
+    code = re.sub(
+        r"(\"{3}|'{3})[\s\S]*?\1|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|#[^\n]*", " ", code
+    )
+    return set(re.findall(r"[^\W\d]\w*", code))
+
+
+def _names_defined(tree) -> set:
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            names.add(node.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.alias):
+            names.add((node.asname or node.name).split(".")[0])
+        else:  # def, class, `except ... as name`, and match patterns
+            names.add(getattr(node, "name", None))
+            names.add(getattr(node, "rest", None))
+    return names
+
+
+def _stop_at_unknown_name(prefix: str, suffix: str, text: str, variables: str) -> str:
+    """Stop before the first statement using a name that does not exist.
+
+    Models like to write `model.fit(X, y)` when there is no X or y. That code
+    looks finished, but running it only gives a NameError.
+    """
+    parsed = _parse_at_cursor(prefix, text)
+    if not parsed or "import *" in prefix + text:
+        return text
+    tree, lines_before = parsed
+    running = {line.split(":")[0].strip() for line in variables.splitlines()}
+    known = running | _names_in(prefix) | _names_in(suffix) | _names_defined(tree) | set(dir(builtins)) | {"__file__"}
+    unknown = [
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id not in known and node.lineno > lines_before
+    ]
+    if not unknown:
+        return text
+    line = min(unknown)
+    # A statement can cover several lines: go back to where it starts.
+    start = max(
+        (node.lineno for node in ast.walk(tree)
+         if isinstance(node, ast.stmt) and node.lineno <= line <= node.end_lineno),
+        default=line,
+    )
+    return "\n".join(text.split("\n")[:max(0, start - 1 - lines_before)])
+
+
+def _limit_lines(prefix: str, text: str, lang: str) -> str:
+    """Keep a block short, so a suggestion stays a step and not the whole solution."""
+    lines = text.split("\n")
+    skip = ("#", "import ", "from ") if lang == "python" else ("//", "import ", "using ")
+    count = 0
+    for i, line in enumerate(lines):
+        count += bool(line.strip()) and not line.strip().startswith(skip)
+        if count <= MAX_BLOCK_LINES:
+            continue
+        # Cut only where the code is still whole; if there is no such place, keep it.
+        for end in range(i, 0, -1):
+            part = "\n".join(lines[:end])
+            if lang == "python":
+                whole = _parse_at_cursor(prefix, part)
+            else:
+                whole = open_brackets(prefix + part, lang) <= open_brackets(prefix, lang)
+            if whole:
+                return part
+        return text
+    return text
 
 
 def _first_statement(text: str, lang: str) -> str:
-    kept = []
-    for line in text.split("\n"):
-        kept.append(line)
-        code = "\n".join(kept)
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        code = "\n".join(lines[:i + 1])
+        following = next((later for later in lines[i + 1:] if later.strip()), "")
+        if following[:1] in (" ", "\t") or re.match(r"(?:elif|else|except|catch|finally)\b", following):
+            continue  # the body of a function or loop, or its other branch
         if not code.strip() or open_brackets(code, lang) or line.rstrip().endswith(("\\", ",")):
             continue
-        if _parses(code) if lang == "python" else line.rstrip().endswith((";", "}")):
+        if _parse(code) if lang == "python" else line.rstrip().endswith((";", "}")):
             return code
     return text
 
@@ -488,7 +601,7 @@ def _trim_to_valid(prefix: str, text: str, lang: str, scope: str) -> str:
         text = _first_statement(text, lang)
     if lang == "python" and "\n" in text.strip("\n") and open_brackets(prefix, lang) == 0:
         lines = text.split("\n")
-        while len([line for line in lines if line.strip()]) > 1 and not _fits_python(prefix, "\n".join(lines)):
+        while len([line for line in lines if line.strip()]) > 1 and not _parse_at_cursor(prefix, "\n".join(lines)):
             lines.pop()
         text = "\n".join(lines)
     return text
@@ -533,7 +646,7 @@ def only_builtin_calls(prefix: str, text: str) -> bool:
 
 
 def clean_completion(prefix: str, suffix: str, raw: str, lang: str, mode: str, scope: str,
-                     cut_off: bool = False) -> str:
+                     cut_off: bool = False, variables: str = "") -> str:
     """Turn the model's raw answer into text that can be inserted at the cursor.
 
     cut_off: the model hit its token limit, so its last line is not finished.
@@ -566,7 +679,16 @@ def clean_completion(prefix: str, suffix: str, raw: str, lang: str, mode: str, s
         if lang == "python" and not last_line:
             text = _hoist_imports(prefix, text)
     text = _drop_suffix_overlap(last_line, suffix, text, lang)
-    text = _trim_to_valid(prefix, text, lang, scope).rstrip()
+    text = _trim_to_valid(prefix, text, lang, scope)
+    if scope != "line":
+        full = text
+        if lang == "python" and open_brackets(prefix, lang) == 0:
+            text = _stop_at_unknown_name(prefix, suffix, text, variables)
+        text = _limit_lines(prefix, text, lang)
+        if text != full:
+            text = _trim_to_valid(prefix, text, lang, scope)
+            text = re.sub(r"(?:(?:^|\n)[ \t]*(?:#|//)[^\n]*|\s)+$", "", text)  # a comment about code we removed
+    text = text.rstrip()
     while len(text) > MAX_COMPLETION_CHARS:
         text = text.rpartition("\n")[0].rstrip()
     if mode == "builtins" and lang == "python" and text and not only_builtin_calls(prefix, text):
