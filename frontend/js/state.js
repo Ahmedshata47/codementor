@@ -369,6 +369,7 @@ const practiceGhost = document.getElementById("practiceGhost");
 const practiceGhostInner = document.getElementById("practiceGhostInner");
 const practiceGhostPrefix = document.getElementById("practiceGhostPrefix");
 const practiceGhostSuffix = document.getElementById("practiceGhostSuffix");
+const practiceGhostRest = document.getElementById("practiceGhostRest");
 const loginGate = document.getElementById("loginGate");
 const loginWait = document.getElementById("loginWait");
 const loginError = document.getElementById("loginError");

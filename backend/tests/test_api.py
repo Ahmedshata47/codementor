@@ -163,13 +163,13 @@ check("midline truncates extra lines & trims suffix", r.json().get("completion")
 backend.get_client = lambda: SimpleNamespace(
     chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(
-            content="iris = load_iris()\nX_train = train_test_split(X)\nfrom sklearn.model_selection import train_test_split"
+            content="iris = load_iris()\nprint(iris.data)\nfrom sklearn.datasets import load_iris"
         ))]
     ))))
 r = client.post("/api/complete", json={"language": "python", "prefix": "# Load dataset\n", "mode": "copilot"})
 check(
     "hoists late python import before usage",
-    r.json().get("completion", "").startswith("from sklearn.model_selection import train_test_split\niris = load_iris()"),
+    r.json().get("completion", "")== "from sklearn.datasets import load_iris\niris = load_iris()\nprint(iris.data)",
     repr(r.json()),
 )
 
@@ -423,7 +423,7 @@ try:
     r = client.post("/api/complete", json={"language": "python", "prefix": "x = 1\n" * 5000 + "def f(a, b):\n"})
     asked = complete_captured["messages"][-1]["content"]
     check("a long notebook gets a suggestion", r.status_code == 200 and r.json()["completion"] == "    return a + b", r.text)
-    check("only the nearby code is sent to the model", len(asked) < 4300 and "def f(a, b):" in asked)
+    check("only the nearby code is sent to the model", len(asked) < 3300 and "def f(a, b):" in asked)
 
     # The student gets a useful message when the AI model fails
     def failing(kind, code):
@@ -433,8 +433,41 @@ try:
 
     for kind, code, want in ((openai.RateLimitError, 429, 429), (openai.NotFoundError, 404, 502)):
         backend.get_client = failing(kind, code)
+        backend._model_busy_until.clear()
         r = client.post("/api/complete", json={"language": "python", "prefix": "x = "})
         check(f"model error {code} is explained", r.status_code == want and "AI model" in r.json()["detail"] and "secret" not in r.text)
+
+    # A busy model rests, and another one answers instead
+    os.environ["NVIDIA_API_KEY"] = os.environ["GROQ_API_KEY"] = "test"
+    backend._model_busy_until.clear()
+    asked_models = []
+
+    def answering(**kwargs):
+        asked_models.append(kwargs["model"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="len(nums)"))])
+
+    def busy(**kwargs):
+        asked_models.append("nvidia")
+        raise openai.RateLimitError("busy", body=None, response=httpx.Response(
+            429, headers={"retry-after": "30"}, request=httpx.Request("POST", "http://x")))
+
+    backend.get_client = lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=busy)))
+    backend.get_groq_client = lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=answering)))
+    ask = {"language": "python", "prefix": "nums = [1]\nx = "}
+    r = client.post("/api/complete", json=ask)
+    check("another model answers when one is busy",
+          r.json() == {"completion": "len(nums)", "model": "qwen/qwen3.8-27b"} and asked_models == ["nvidia", "qwen/qwen3.8-27b"], r.text)
+    client.post("/api/complete", json=ask)
+    check("the busy model is left alone for a while", asked_models[2:] == ["qwen/qwen3.8-27b"], str(asked_models))
+    backend._model_busy_until["default"] = time.time() - 1
+    client.post("/api/complete", json=ask)
+    check("and tried again later", asked_models[3] == "nvidia", str(asked_models))
+    r = client.post("/api/complete", json={**ask, "avoid": ["len(nums)"]})
+    check("an answer already seen is not repeated", r.json()["completion"] == "", r.text)
+    backend._model_busy_until.clear()
+    backend.get_groq_client = orig_get_groq_client
+    os.environ.pop("NVIDIA_API_KEY")
+    os.environ.pop("GROQ_API_KEY")
 
     # 14. Completion model switcher (NVIDIA default vs Groq models + validation)
     r_bad_model = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n", "model": "evil/model"})

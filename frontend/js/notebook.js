@@ -271,7 +271,10 @@ function runNextCell() {
 }
 
 // Python stopped, so its variables are gone. Do not let cells look as if they ran.
+let pythonVars = ""; // names and types in the running notebook, for the AI suggestions
+
 function forgetKernel() {
+  pythonVars = "";
   const hadState = nbCells.some((c) => c.exec);
   nbExecCount = 0;
   nbCells.forEach((cell) => {
@@ -396,6 +399,7 @@ function renderNotebookCells(focusCellId = null) {
       if (handleSuggestKeydown(e, ta)) return;
       if (handleGhostKeydown(e, ta)) return;
       if (handleIndentKeydown(e, ta)) return;
+      if (handleTypingKeydown(e, ta)) return;
       if (e.shiftKey && e.key === "Enter") {
         e.preventDefault();
         hideSuggest();

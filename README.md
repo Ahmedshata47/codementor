@@ -37,19 +37,34 @@ never to NVIDIA directly.
 ## AI suggestions in the practice lab
 
 While a student types, the lab can suggest the next bit of code in grey.
-**Tab** accepts it and **Esc** hides it. **Enter** picks the highlighted item of
-the hint list; when the word is already finished, or no list is open, it gives a
-new line. "AI rules" sets the style:
+
+| Key | What it does |
+| --- | --- |
+| **Tab** | Takes the suggestion. In Copilot style, the next line is suggested right after |
+| **Ctrl+→** | Takes one word of it |
+| **Alt+]** / **Alt+[** | Another suggestion / the one before |
+| **Esc** | Hides it |
+| **Enter** | Picks the highlighted item of the hint list. When the word is already finished, or no list is open, it gives a new line with the right indentation |
+
+"AI rules" sets the style:
 
 | Style | What it suggests |
 | --- | --- |
 | **Coach** (default) | The rest of the current line, never more |
 | **Built-ins only** | Only calls to standard functions and methods. For Python the server checks this; for other languages it is only asked of the model |
-| **Copilot** | Up to a short block. This does write code for the student |
+| **Copilot** | Up to 4 lines, plus imports. This does write code for the student. In Python it stops before a name that does not exist, such as an `X` nobody defined |
 | **Off** | Nothing |
 
-The logic is in `backend/completion.py`. The code near the cursor is sent to
-NVIDIA, or to Groq when a Groq model is picked.
+**Limits.** All students share the limits of your API keys, so the page asks for
+one suggestion at a time and not inside comments or strings. When a model is over
+its limit, the server uses another one for a while (set both `NVIDIA_API_KEY` and
+`GROQ_API_KEY` for this) and "AI rules" says which.
+
+**What is sent.** The code near the cursor goes to NVIDIA or Groq. In a notebook,
+the names, types and sizes of the variables and the column names of tables go
+along, so the AI does not invent them. The values are not sent.
+
+The logic is in `backend/completion.py` and `frontend/js/completion.js`.
 
 ## Project structure
 

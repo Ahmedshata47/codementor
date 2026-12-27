@@ -5,6 +5,7 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 let pyodidePromise = null;
 let initialized = false;
 let runnerReady = false;
+let runner = null;
 let mplPatched = false;
 let inputLines = [];
 let inputIndex = 0;
@@ -59,10 +60,38 @@ function missingImportsScript(code) {
 function ensureRunner(pyodide) {
   if (runnerReady) return;
   pyodide.runPython(`
-import ast, os
+import ast, inspect, os, types
 os.environ["MPLBACKEND"] = "Agg"
 
 __codementor_nb_ns = {"__name__": "__main__", "__file__": "notebook.py"}
+
+def __codementor_describe(v):
+    # Names, types and sizes only: never the student's data itself.
+    kind = type(v)
+    if isinstance(v, types.FunctionType):
+        return "function" + str(inspect.signature(v))
+    if hasattr(kind, "columns") and hasattr(kind, "dtypes"):
+        columns = [str(c) for c in list(v.columns)[:12]]
+        return f"{kind.__name__}, {len(v)} rows, columns: " + ", ".join(columns)
+    if hasattr(kind, "shape") and hasattr(kind, "dtype"):
+        return f"{kind.__name__} shape {tuple(v.shape)} {v.dtype}"
+    if kind in (list, tuple, set, dict, str):
+        return f"{kind.__name__}, {len(v)} items" if kind is not str else "str"
+    return "class" if isinstance(v, type) else kind.__name__
+
+def __codementor_vars():
+    lines = []
+    for name, v in list(__codementor_nb_ns.items()):
+        if name.startswith("_") or isinstance(v, types.ModuleType):
+            continue
+        if isinstance(v, (type, types.FunctionType, types.BuiltinFunctionType)) and getattr(v, "__module__", "") != "__main__":
+            continue  # imported: the import line already tells the AI
+        try:
+            text = __codementor_describe(v)
+        except Exception:
+            text = type(v).__name__
+        lines.append(f"{name}: {text}"[:200].replace("\\n", " "))
+    return "\\n".join(lines[-25:])
 
 async def __codementor_run(source, keep_state=False, echo_expr=False):
     ns = __codementor_nb_ns if keep_state else {"__name__": "__main__", "__file__": "main.py"}
@@ -87,6 +116,17 @@ async def __codementor_run(source, keep_state=False, echo_expr=False):
             print(repr(val))
 `);
   runnerReady = true;
+  runner = pyodide;
+}
+
+// What exists in the notebook now. Sent along when a cell has finished.
+function notebookVars(keepState) {
+  if (!keepState || !runnerReady) return "";
+  try {
+    return String(runner.runPython("__codementor_vars()"));
+  } catch (_) {
+    return "";
+  }
 }
 
 async function ensureMatplotlibAgg(pyodide, code) {
@@ -478,15 +518,16 @@ __codementor_result
     if (text.startsWith("exit:")) {
       const message = text.slice(5);
       if (message) self.postMessage({ id, type: "stderr", text: message + "\n" });
-      self.postMessage({ id, type: "exited" });
+      self.postMessage({ id, type: "exited", vars: notebookVars(keepState) });
     } else {
-      self.postMessage({ id, type: "done" });
+      self.postMessage({ id, type: "done", vars: notebookVars(keepState) });
     }
   } catch (err) {
     self.postMessage({
       id,
       type: "error",
       message: String(err && err.message ? err.message : err),
+      vars: notebookVars(keepState),
     });
   }
 };

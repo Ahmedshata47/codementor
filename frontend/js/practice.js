@@ -197,6 +197,7 @@ function handlePracticeMessage(msg) {
       answerPracticePrompt(msg.text);
     } else if (msg.type === "done" || msg.type === "exited" || msg.type === "error") {
       pythonRuntimeInitialized = true;
+      pythonVars = String(msg.vars || "");
       if (msg.type === "error" && cell) {
         cell.text += String(msg.message || "Python failed.") + "\n";
         cell.isError = true;
