@@ -1,0 +1,11 @@
+{
+  "name": "codementor-frontend-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-timeout=45000"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

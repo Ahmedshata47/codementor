@@ -1,0 +1,467 @@
+/* Chat: showing messages, and the saved conversations. */
+
+// ── MARKDOWN-LITE ─────────────────────────────────────────────────────────
+// The backend strips fenced code before anything gets here, so we only need
+// prose: paragraphs, bullets, numbered steps, headings, bold/italics, and
+// `inline code` (built-in function names — the whole point of the app).
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function inlineMd(s) {
+  // Odd parts are `inline code`: leave them alone, or **kwargs turns bold.
+  return s.split(/(`[^`]+`)/).map((part, i) => (
+    i % 2
+      ? "<code>" + part.slice(1, -1) + "</code>"
+      : part
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+  )).join("");
+}
+
+function renderMarkdown(text) {
+  const lines = escapeHtml(text).split("\n");
+  const out = [];
+  let list = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+
+  for (let i = 0; i < lines.length; i++) {
+    const fence = lines[i].match(/^\s*(`{3,})[^`]*$/);
+    if (fence) {
+      // Only students' own messages have these; the server strips the coach's.
+      closeList();
+      const code = [];
+      const closes = new RegExp("^\\s*`{" + fence[1].length + ",}\\s*$");
+      for (i++; i < lines.length && !closes.test(lines[i]); i++) code.push(lines[i]);
+      out.push(`<pre class="md-code"><code>${code.join("\n")}</code></pre>`);
+      continue;
+    }
+    const line = lines[i].trim();
+    if (!line) { closeList(); continue; }
+    const bullet = line.match(/^[-*•]\s+(.*)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (bullet) {
+      if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; }
+      out.push(`<li>${inlineMd(bullet[1])}</li>`);
+    } else if (numbered) {
+      if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; }
+      out.push(`<li>${inlineMd(numbered[1])}</li>`);
+    } else if (heading) {
+      closeList();
+      out.push(`<p class="md-h"><strong>${inlineMd(heading[1])}</strong></p>`);
+    } else {
+      closeList();
+      out.push(`<p>${inlineMd(line)}</p>`);
+    }
+  }
+  closeList();
+  return out.join("");
+}
+
+// ── CHAT RENDERING ────────────────────────────────────────────────────────
+function scrollBottom(force = false) {
+  if (!force && !autoScroll) return;
+  chat.scrollTop = chat.scrollHeight;
+}
+chat.addEventListener("scroll", () => {
+  autoScroll = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+});
+
+function showEmptyState() {
+  chat.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "empty";
+  const hero = document.createElement("div");
+  hero.className = "empty-hero";
+  hero.innerHTML =
+    '<p class="hero-kicker">IEEE Computer Society &bull; MNU Student Chapter</p>' +
+    '<h2 class="hero-title">Code like a <span class="hero-accent">thinker</span>.</h2>' +
+    '<p class="hero-sub">I help you break problems down, name the right built-in tools, and coach your logic &mdash; but I will never write the code for you. That is the deal.</p>' +
+    '<div class="hero-pills">' +
+      '<span class="pill">Coaching only</span>' +
+      '<span class="pill">Built-ins &amp; logic</span>' +
+      '<span class="pill pill-accent">No code answers</span>' +
+    '</div>';
+  const cards = document.createElement("div");
+  cards.className = "starters";
+  STARTERS.forEach((s) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "starter";
+    b.textContent = s;
+    b.onclick = () => { input.value = s; send(); };
+    cards.appendChild(b);
+  });
+  const credit = document.createElement("p");
+  credit.className = "empty-credit";
+  credit.innerHTML = 'Built by <strong>Ahmed Shata</strong> &bull; Head of AI at IEEE CS MNU';
+  wrap.append(hero, cards, credit);
+  chat.appendChild(wrap);
+}
+
+function addUserBubble(text, index) {
+  const empty = chat.querySelector(".empty");
+  if (empty) empty.remove();
+  const row = document.createElement("div");
+  row.className = "msg user";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.innerHTML = renderMarkdown(text);
+
+  if (typeof index === "number") {
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    actions.appendChild(actionButton("Edit", () => beginEdit(index, bubble)));
+    bubble.appendChild(actions);
+  }
+
+  row.appendChild(bubble);
+  chat.appendChild(row);
+  scrollBottom(true);
+}
+
+function addMentorBubble() {
+  const row = document.createElement("div");
+  row.className = "msg mentor";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble streaming";
+
+  const details = document.createElement("details");
+  details.className = "thinking";
+  details.hidden = true;
+  details.innerHTML =
+    '<summary>🧠 How the model reasoned <span class="thin-note">(code-filtered too)</span></summary>';
+  const thinkBody = document.createElement("div");
+  thinkBody.className = "think-body";
+  details.appendChild(thinkBody);
+
+  const body = document.createElement("div");
+  body.className = "answer";
+  body.innerHTML = '<span class="cursor"></span>';
+
+  const status = document.createElement("div");
+  status.className = "cold-start";
+  status.hidden = true;
+  const wakeDot = document.createElement("span");
+  wakeDot.className = "wake-dot";
+  const statusText = document.createElement("span");
+  statusText.className = "cold-text";
+  statusText.textContent = "Waking the coach…";
+  const statusNote = document.createElement("span");
+  statusNote.className = "cold-note";
+  statusNote.textContent = "Free hosting sleeps after idle, so this can take up to a minute.";
+  status.append(wakeDot, statusText, statusNote);
+
+  bubble.append(details, body, status);
+  row.appendChild(bubble);
+  chat.appendChild(row);
+  scrollBottom(true);
+  return { row, bubble, details, thinkBody, body, status, statusText, actions: null, errored: false };
+}
+
+function appendError(parts, message, onRetry) {
+  parts.errored = true;
+  const div = document.createElement("div");
+  div.className = "error";
+  const text = document.createElement("span");
+  text.className = "error-text";
+  text.textContent = message;
+  div.appendChild(text);
+  if (onRetry) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "error-retry";
+    retry.textContent = "Retry";
+    retry.onclick = () => { if (!controller) onRetry(); };
+    div.appendChild(retry);
+  }
+  parts.bubble.appendChild(div);
+}
+
+function actionButton(label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "msg-action";
+  button.textContent = label;
+  button.onclick = onClick;
+  return button;
+}
+
+function attachMentorActions(parts, index) {
+  if (parts.actions) return;
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  actions.appendChild(actionButton("Regenerate", () => regenerateMessage(index)));
+  parts.bubble.appendChild(actions);
+  parts.actions = actions;
+}
+
+function beginEdit(index, bubble) {
+  if (controller) return;
+  const convo = currentConversation();
+  const message = convo && convo.messages[index];
+  if (!message || message.role !== "user") return;
+
+  bubble.innerHTML = "";
+  const editor = document.createElement("textarea");
+  editor.className = "edit-input";
+  editor.value = message.content;
+  editor.rows = 2;
+
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  const save = actionButton("Save & resend", () => commitEdit(index, editor.value));
+  save.classList.add("primary-action");
+  const cancel = actionButton("Cancel", () => renderConversation());
+  actions.append(save, cancel);
+
+  bubble.append(editor, actions);
+  editor.focus();
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+  editor.addEventListener("input", () => {
+    editor.style.height = "auto";
+    editor.style.height = Math.min(editor.scrollHeight, 160) + "px";
+  });
+}
+
+function commitEdit(index, text) {
+  const clean = text.trim();
+  if (!clean || controller) return;
+  const convo = currentConversation();
+  if (!convo || !convo.messages[index] || convo.messages[index].role !== "user") return;
+
+  convo.messages.splice(index);
+  if (index === 0) convo.title = titleFrom(clean);
+  convo.updatedAt = Date.now();
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  saveStore();
+  renderConversation();
+  input.value = clean;
+  send();
+}
+
+function regenerateMessage(index) {
+  if (controller) return;
+  const convo = currentConversation();
+  const message = convo && convo.messages[index];
+  if (!message || message.role !== "assistant") return;
+
+  convo.messages.splice(index);
+  convo.updatedAt = Date.now();
+  history = convo.messages;
+  saveStore();
+  renderConversation();
+  streamAssistant(convo);
+}
+
+function retryConversation(convoId) {
+  if (controller) return;
+  const convo = conversations.find((c) => c.id === convoId);
+  if (!convo || !convo.messages.length) return;
+
+  if (convo.messages[convo.messages.length - 1].role === "assistant") {
+    convo.messages.pop();
+  }
+  convo.updatedAt = Date.now();
+  currentId = convo.id;
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  saveStore();
+  renderConversation();
+  streamAssistant(convo);
+}
+
+function setStreaming(on) {
+  sendBtn.disabled = on;
+  stopBtn.classList.toggle("hidden", !on);
+  if (!on) input.focus();
+}
+
+// ── CONVERSATION STORAGE ──────────────────────────────────────────────────
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function titleFrom(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "New chat";
+  return clean.length > 46 ? clean.slice(0, 46).replace(/\s+\S*$/, "") + "…" : clean;
+}
+
+function normalizeMessages(arr) {
+  return (Array.isArray(arr) ? arr : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .map((m) => ({ role: m.role, content: m.content }));
+}
+
+function sortedConversations() {
+  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function currentConversation() {
+  return conversations.find((c) => c.id === currentId) || null;
+}
+
+function saveStore() {
+  writeStore(userKey(STORAGE_KEY), JSON.stringify(sortedConversations().slice(0, 50)));
+  if (currentId) writeStore(userKey(ACTIVE_KEY), currentId);
+  else dropStore(userKey(ACTIVE_KEY));
+  renderHistory();
+}
+
+function load() {
+  const raw = readJson(userKey(STORAGE_KEY));
+  conversations = (Array.isArray(raw) ? raw : [])
+    .map((c) => {
+      if (!c || typeof c !== "object") return null;
+      const messages = normalizeMessages(c.messages);
+      if (!messages.length) return null;
+      return {
+        id: typeof c.id === "string" && c.id ? c.id : uid(),
+        title: typeof c.title === "string" && c.title.trim() ? c.title : titleFrom(messages[0].content),
+        messages,
+        createdAt: Number(c.createdAt) || Date.now(),
+        updatedAt: Number(c.updatedAt) || Date.now(),
+      };
+    })
+    .filter(Boolean);
+
+  if (!conversations.length) {
+    const legacy = normalizeMessages(readJson(userKey(LEGACY_KEY)));
+    if (legacy.length) {
+      conversations.push({
+        id: uid(),
+        title: titleFrom(legacy[0].content),
+        messages: legacy,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  }
+}
+
+function renderHistory() {
+  historyList.innerHTML = "";
+  const items = sortedConversations();
+
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "history-empty";
+    p.textContent = "Your chats will appear here.";
+    historyList.appendChild(p);
+    return;
+  }
+
+  for (const convo of items) {
+    const row = document.createElement("div");
+    row.className = "history-row" + (convo.id === currentId ? " active" : "");
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "history-open";
+    open.title = convo.title || "Untitled chat";
+    open.textContent = convo.title || "Untitled chat";
+    open.onclick = () => openConversation(convo.id);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "history-delete";
+    del.setAttribute("aria-label", "Delete chat");
+    del.title = "Delete chat";
+    del.textContent = "×";
+    del.onclick = (e) => {
+      e.stopPropagation();
+      deleteConversation(convo.id);
+    };
+
+    row.append(open, del);
+    historyList.appendChild(row);
+  }
+}
+
+function openConversation(id) {
+  const convo = conversations.find((c) => c.id === id);
+  if (!convo) return;
+  if (controller) controller.abort();
+  currentId = id;
+  history = convo.messages;
+  chatTitle.textContent = convo.title || "New chat";
+  renderConversation();
+  offerAnswer();
+  saveStore();
+  closeSidebar();
+}
+
+// The last question may have no answer yet, for example after signing in again.
+function offerAnswer() {
+  const last = history[history.length - 1];
+  if (!last || last.role !== "user") return;
+  const actions = chat.querySelector(".msg.user:last-child .msg-actions");
+  if (actions) actions.appendChild(actionButton("Get answer", () => retryConversation(currentId)));
+}
+
+function renderConversation() {
+  chat.innerHTML = "";
+  if (!history.length) {
+    showEmptyState();
+    return;
+  }
+  history.forEach((m, index) => {
+    if (m.role === "user") {
+      addUserBubble(m.content, index);
+    } else {
+      const parts = addMentorBubble();
+      parts.details.remove();
+      parts.body.innerHTML = renderMarkdown(m.content);
+      parts.bubble.classList.remove("streaming");
+      if (index === history.length - 1) attachMentorActions(parts, index);
+    }
+  });
+  scrollBottom(true);
+}
+
+function deleteConversation(id) {
+  const wasActive = currentId === id;
+  conversations = conversations.filter((c) => c.id !== id);
+
+  if (!wasActive) {
+    saveStore();
+    return;
+  }
+
+  if (controller) controller.abort();
+  currentId = null;
+  history = [];
+  const next = sortedConversations()[0];
+  if (next) {
+    openConversation(next.id);
+  } else {
+    chatTitle.textContent = "New chat";
+    showEmptyState();
+    saveStore();
+  }
+}
+
+function startNewChat() {
+  if (controller) controller.abort();
+  currentId = null;
+  history = [];
+  chatTitle.textContent = "New chat";
+  showEmptyState();
+  saveStore();
+  closeSidebar();
+  input.focus();
+}
+
+function openSidebar() {
+  sidebar.classList.add("open");
+  scrim.classList.add("show");
+}
+
+function closeSidebar() {
+  sidebar.classList.remove("open");
+  scrim.classList.remove("show");
+}
