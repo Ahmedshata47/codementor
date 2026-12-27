@@ -17,22 +17,23 @@ Client protocol (Server-Sent Events, one JSON object per `data:` frame):
     {"type": "done"}
 """
 
-import ast
 import asyncio
 import base64
+import hashlib
+import hmac
 import inspect
 import json
 import logging
 import os
 import re
 import secrets
-import textwrap
 import time
 from collections import defaultdict, deque
 from typing import AsyncIterator, List
 from urllib.parse import quote, urlencode
 
 import httpx
+import openai
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, StreamingResponse
@@ -41,6 +42,17 @@ from google.oauth2 import id_token
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
+from completion import (
+    DEFAULT_MODE,
+    LANGUAGES,
+    MAX_TOKENS as COMPLETION_MAX_TOKENS,
+    MODES,
+    build_messages,
+    clean_completion,
+    completion_scope,
+    stop_sequences,
+    trim_context,
+)
 from guard import CodeFenceFilter
 
 logger = logging.getLogger("codementor")
@@ -66,9 +78,11 @@ ALLOWED_COMPLETION_MODELS = {
     "openai/gpt-oss-20b": {"provider": "groq", "model": "openai/gpt-oss-20b", "label": "GPT-OSS 20B (Groq)"},
     "openai/gpt-oss-120b": {"provider": "groq", "model": "openai/gpt-oss-120b", "label": "GPT-OSS 120B (Groq)"},
 }
+COMPLETION_TIMEOUT = 20.0  # seconds; a later suggestion is of no use to someone typing
 HISTORY_LIMIT = 40  # how many recent user/assistant messages go upstream
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "12000"))
 MAX_TOTAL_CHAT_CHARS = int(os.getenv("MAX_TOTAL_CHAT_CHARS", "60000"))
+MAX_INCOMING_CHARS = 100_000  # hard limit per field; longer input is refused
 RATE_LIMIT_CHAT_RPM = int(os.getenv("RATE_LIMIT_CHAT_RPM", "20"))
 RATE_LIMIT_COMPLETE_RPM = int(os.getenv("RATE_LIMIT_COMPLETE_RPM", "60"))
 
@@ -81,6 +95,7 @@ GH_SESSION_TTL = 8 * 3600  # seconds; user just reconnects after this
 OAUTH_STATE_TTL = 600
 AUTH_NONCE_TTL = 3600
 MAX_STORE_ENTRIES = 5000
+GH_CLIENT_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
 ALLOWED_EMAILS = {
@@ -90,6 +105,19 @@ ALLOWED_EMAILS = {
 }
 REQUIRE_AUTH = _env_flag("REQUIRE_AUTH", "1")
 APP_SESSION_TTL = 7 * 24 * 3600
+
+# Signs session tokens and one-time login codes. Without it a random key is made
+# at every start, so each restart (Render free naps after ~15 idle minutes)
+# signs everyone out.
+SESSION_SECRET = os.getenv("SESSION_SECRET", "").strip()
+SESSIONS_SURVIVE_RESTART = len(SESSION_SECRET) >= 32
+if not SESSIONS_SURVIVE_RESTART:
+    if REQUIRE_AUTH:
+        logger.warning(
+            "SESSION_SECRET is missing or shorter than 32 characters: "
+            "everyone will be signed out whenever the server restarts."
+        )
+    SESSION_SECRET = secrets.token_urlsafe(32)
 
 SYSTEM_PROMPT = """You are CodeMentor — a patient, encouraging programming coach with ONE absolute, non-negotiable rule:
 
@@ -134,26 +162,57 @@ _client = None  # lazily-created AsyncOpenAI client, pointed at NVIDIA NIM
 _groq_client = None  # lazily-created AsyncOpenAI client, pointed at Groq
 _google_request = google_requests.Request()
 
-# ── In-memory session stores (single-worker deployment) ──────────────────
-# The browser never sees the GitHub token: it holds a random session id and
-# sends it as a Bearer header; the token lives in this process only.
-_oauth_states: dict = {}  # state -> expiry timestamp
-_auth_nonces: dict = {}   # nonce -> expiry timestamp
+# ── Signed tokens and in-memory stores ───────────────────────────────────
+# App sessions, Google login codes (nonces) and GitHub login states are signed
+# tokens. The server stores nothing when it hands one out, so they survive a
+# restart and nobody can push other people's login codes out of a full store.
+#
+# The GitHub token itself never reaches the browser: the browser holds a random
+# session id and the token stays in this process.
 _gh_sessions: dict = {}   # session id -> {"token", "login", "created"}
-_app_sessions: dict = {}  # session id -> {"email", "name", "created"}
+_spent_tokens: dict = {}  # id of a used or signed-out token -> its expiry timestamp
 _rate_limits: dict = defaultdict(deque)  # (bucket, key) -> deque[timestamp]
 
 
-def _sweep_sessions() -> None:
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _signature(kind: str, body: str) -> str:
+    return _b64(hmac.new(SESSION_SECRET.encode(), f"{kind}:{body}".encode(), hashlib.sha256).digest())
+
+
+def _make_token(kind: str, ttl: int, **data) -> str:
+    """Return `payload.signature`. `kind` stops one token type passing as another."""
+    payload = {**data, "exp": int(time.time()) + ttl, "id": secrets.token_urlsafe(12)}
+    body = _b64(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+    return f"{body}.{_signature(kind, body)}"
+
+
+def _read_token(kind: str, token: str):
+    """Return the payload of a valid, unexpired, unspent token, else None."""
+    body, _, signature = token.partition(".")
+    if not hmac.compare_digest(signature.encode(), _signature(kind, body).encode()):
+        return None
+    payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    if payload["exp"] < time.time() or payload["id"] in _spent_tokens:
+        return None
+    return payload
+
+
+def _spend_token(payload: dict) -> None:
+    """Make sure a token cannot be used again."""
+    _sweep_stores()
+    _cap_store(_spent_tokens)
+    _spent_tokens[payload["id"]] = payload["exp"]
+
+
+def _sweep_stores() -> None:
     now = time.time()
-    for store, ttl in ((_gh_sessions, GH_SESSION_TTL), (_app_sessions, APP_SESSION_TTL)):
-        expired = [sid for sid, info in store.items() if info["created"] + ttl < now]
-        for sid in expired:
-            store.pop(sid, None)
-    for store in (_oauth_states, _auth_nonces):
-        expired = [k for k, exp in store.items() if exp < now]
-        for k in expired:
-            store.pop(k, None)
+    for sid in [k for k, info in _gh_sessions.items() if info["created"] + GH_SESSION_TTL < now]:
+        _gh_sessions.pop(sid, None)
+    for token_id in [k for k, exp in _spent_tokens.items() if exp < now]:
+        _spent_tokens.pop(token_id, None)
 
 
 def _cap_store(store: dict) -> None:
@@ -168,19 +227,11 @@ def _bearer(request: Request, header_name: str = "authorization") -> str:
 
 
 def _app_session(request: Request):
-    candidates = []
-    header_sid = request.headers.get("x-app-session", "").strip()
-    if header_sid:
-        candidates.append(header_sid)
-    bearer_sid = _bearer(request)
-    if bearer_sid and bearer_sid not in candidates:
-        candidates.append(bearer_sid)
-    for sid in candidates:
-        info = _app_sessions.get(sid)
-        if info and info["created"] + APP_SESSION_TTL >= time.time():
+    for token in (request.headers.get("x-app-session", "").strip(), _bearer(request)):
+        info = _read_token("session", token) if token else None
+        # Checked on every request, so taking an email off the list works at once.
+        if info and info["email"] in ALLOWED_EMAILS:
             return info
-        if info:
-            _app_sessions.pop(sid, None)
     return None
 
 
@@ -275,19 +326,11 @@ def _clean_repo_name(raw: str) -> str:
     return name[:100]
 
 
-def _issue_auth_nonce() -> str:
-    _sweep_sessions()
-    _cap_store(_auth_nonces)
-    nonce = secrets.token_urlsafe(16)
-    _auth_nonces[nonce] = time.time() + AUTH_NONCE_TTL
-    return nonce
-
-
 @app.get("/api/auth/config")
 def auth_config():
     return {
         "google_client_id": GOOGLE_CLIENT_ID,
-        "google_nonce": _issue_auth_nonce() if GOOGLE_CLIENT_ID else "",
+        "google_nonce": _make_token("nonce", AUTH_NONCE_TTL) if GOOGLE_CLIENT_ID else "",
         "require_auth": REQUIRE_AUTH,
         "github_configured": bool(GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET),
         "github_private_supported": GITHUB_OAUTH_SCOPE == "repo",
@@ -326,33 +369,29 @@ async def _verify_google_credential(credential: str, expected_nonce: str = ""):
     if data.get("iss") not in {"accounts.google.com", "https://accounts.google.com"}:
         raise HTTPException(status_code=401, detail="Invalid token issuer.")
 
+    # Google copies our one-time code into the signed token. Requiring it stops a
+    # token captured somewhere else from being replayed here.
     token_nonce = str(data.get("nonce") or "")
-    if expected_nonce:
-        if token_nonce != expected_nonce or _auth_nonces.pop(expected_nonce, 0) < time.time():
-            raise HTTPException(status_code=401, detail="Sign-in session expired. Please try again.")
-    elif token_nonce:
-        if _auth_nonces.pop(token_nonce, 0) < time.time():
-            raise HTTPException(status_code=401, detail="Sign-in session expired. Please try again.")
+    nonce = _read_token("nonce", token_nonce)
+    if not nonce or (expected_nonce and token_nonce != expected_nonce):
+        raise HTTPException(status_code=401, detail="Sign-in session expired. Please try again.")
+    _spend_token(nonce)
 
     if not (data.get("email_verified") is True or str(data.get("email_verified", "")).lower() == "true"):
         raise HTTPException(status_code=401, detail="The Google account email is not verified.")
     email = str(data.get("email", "")).strip().lower()
     if email not in ALLOWED_EMAILS:
         raise HTTPException(status_code=403, detail="This email is not on the allowlist.")
-    return email, str(data.get("name") or "")
+    return email, str(data.get("name") or ""), token_nonce
 
 
 def _create_app_session(email: str, name: str) -> str:
-    _sweep_sessions()
-    _cap_store(_app_sessions)
-    sid = secrets.token_urlsafe(24)
-    _app_sessions[sid] = {"email": email, "name": name, "created": time.time()}
-    return sid
+    return _make_token("session", APP_SESSION_TTL, email=email, name=name)
 
 
 @app.post("/api/auth/google")
 async def auth_google(req: GoogleLoginRequest):
-    email, name = await _verify_google_credential(req.credential, expected_nonce=req.nonce.strip())
+    email, name, _ = await _verify_google_credential(req.credential, expected_nonce=req.nonce.strip())
     sid = _create_app_session(email, name)
     return {"session": sid, "email": email, "name": name}
 
@@ -374,11 +413,13 @@ async def auth_google_callback(request: Request, g_csrf_token: str = Form(""), c
     ):
         return _github_redirect(frontend, "auth_error=" + quote("Google sign-in failed the security check."))
     try:
-        email, name = await _verify_google_credential(credential)
+        email, name, nonce = await _verify_google_credential(credential)
     except HTTPException as exc:
         return _github_redirect(frontend, "auth_error=" + quote(str(exc.detail)))
     sid = _create_app_session(email, name)
-    return _github_redirect(frontend, "auth=" + sid)
+    # The page only accepts the session if it asked for this nonce itself, so a
+    # link carrying somebody else's session is ignored.
+    return _github_redirect(frontend, urlencode({"auth": sid, "nonce": nonce}))
 
 
 @app.get("/api/auth/me")
@@ -391,22 +432,24 @@ def auth_me(request: Request):
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request):
-    sid = request.headers.get("x-app-session", "").strip() or _bearer(request)
-    _app_sessions.pop(sid, None)
+    info = _app_session(request)
+    if info:
+        _spend_token(info)
     return {"ok": True}
 
 
 @app.get("/auth/github/login")
-def github_login(request: Request):
+def github_login(request: Request, client: str = ""):
     frontend = _frontend_origin()
     if not frontend:
         raise HTTPException(status_code=400, detail="Frontend origin is not configured.")
     if not (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET):
         return _github_redirect(frontend, "gh_error=" + quote("GitHub is not configured on the server."))
-    _sweep_sessions()
-    _cap_store(_oauth_states)
-    state = secrets.token_urlsafe(16)
-    _oauth_states[state] = time.time() + OAUTH_STATE_TTL
+    # `client` is a random value the browser keeps. It comes back with the result,
+    # so the page can tell its own login from a link somebody else prepared.
+    if not GH_CLIENT_RE.match(client):
+        return _github_redirect(frontend, "gh_error=" + quote("Refresh the page, then connect GitHub again."))
+    state = _make_token("gh-state", OAUTH_STATE_TTL, client=client)
     params = urlencode(
         {
             "client_id": GITHUB_CLIENT_ID,
@@ -425,7 +468,8 @@ async def github_callback(request: Request, code: str = "", state: str = ""):
         raise HTTPException(status_code=400, detail="Frontend origin is not configured.")
     if not (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET):
         return _github_redirect(frontend, "gh_error=" + quote("GitHub is not configured on the server."))
-    if _oauth_states.pop(state, 0) < time.time() or not code:
+    login_state = _read_token("gh-state", state)
+    if not login_state or not code:
         return _github_redirect(frontend, "gh_error=" + quote("GitHub login expired, try again."))
 
     token = ""
@@ -453,11 +497,11 @@ async def github_callback(request: Request, code: str = "", state: str = ""):
     if not token:
         return _github_redirect(frontend, "gh_error=" + quote("GitHub did not return a token."))
 
-    _sweep_sessions()
+    _spend_token(login_state)
     _cap_store(_gh_sessions)
     sid = secrets.token_urlsafe(24)
     _gh_sessions[sid] = {"token": token, "login": login, "created": time.time()}
-    return _github_redirect(frontend, "gh=" + sid)
+    return _github_redirect(frontend, urlencode({"gh": sid, "client": login_state["client"]}))
 
 
 @app.get("/auth/github/me")
@@ -631,19 +675,18 @@ def get_groq_client() -> AsyncOpenAI:
 
 class ChatMessage(BaseModel):
     role: str = Field(..., max_length=32)
-    content: str = Field(..., max_length=MAX_MESSAGE_CHARS)
+    content: str = Field(..., max_length=MAX_INCOMING_CHARS)
 
 
 class ChatRequest(BaseModel):
-    messages: List[ChatMessage] = Field(..., max_length=200)
+    messages: List[ChatMessage] = Field(..., max_length=1000)
 
 
 class CompleteRequest(BaseModel):
     language: str = Field(..., max_length=32)
-    prefix: str = Field(..., max_length=20000)
-    suffix: str = Field("", max_length=5000)
-    cell_code: str = Field("", max_length=20000)
-    mode: str = Field("copilot", max_length=32)
+    prefix: str = Field(..., max_length=MAX_INCOMING_CHARS)
+    suffix: str = Field("", max_length=MAX_INCOMING_CHARS)
+    mode: str = Field(DEFAULT_MODE, max_length=32)
     instructions: str = Field("", max_length=350)
     model: str = Field("", max_length=120)
 
@@ -660,322 +703,12 @@ def health():
         "model": MODEL,
         "api_key_set": bool(os.getenv("NVIDIA_API_KEY", "").strip()),
         "auth_configured": bool(GOOGLE_CLIENT_ID and ALLOWED_EMAILS and _frontend_origin()),
+        "sessions_survive_restart": SESSIONS_SURVIVE_RESTART,
     }
 
 
 def _sse(payload: dict) -> str:
     return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
-
-
-def _strip_fences(text: str) -> str:
-    for tag in (
-        "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>", "<|endoftext|>",
-        "<fim_prefix>", "<fim_suffix>", "<fim_middle>",
-        "<PREFIX>", "</PREFIX>", "<SUFFIX>", "</SUFFIX>",
-        "<MIDDLE>", "</MIDDLE>", "<CURSOR>",
-    ):
-        text = text.replace(tag, "")
-    text = re.sub(r"^\s*```[a-zA-Z0-9_+\-]*\r?\n", "", text)
-    text = re.sub(r"\r?\n```\s*$", "", text)
-    return text.replace("```", "")
-
-
-_PY_IMPORT_RE = re.compile(r"^(?:import\s+\S+|from\s+\S+\s+import\s+.+)$")
-
-
-def _bracket_balance(text: str) -> int:
-    """Count net unclosed (), [], {} ignoring simple quotes and # comments."""
-    depth = 0
-    quote = None
-    escaped = False
-    in_comment = False
-    for ch in text:
-        if in_comment:
-            if ch == "\n":
-                in_comment = False
-            continue
-        if quote:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == quote:
-                quote = None
-            continue
-        if ch == "#":
-            in_comment = True
-        elif ch in ("'", '"'):
-            quote = ch
-        elif ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth = max(0, depth - 1)
-    return depth
-
-
-def _has_executable_code(prefix: str) -> bool:
-    """True if prefix already contains non-import, non-comment code lines."""
-    for raw in prefix.splitlines():
-        s = raw.strip()
-        if not s or s.startswith("#") or _PY_IMPORT_RE.match(s):
-            continue
-        return True
-    return False
-
-
-def _completion_scope(prefix: str) -> str:
-    """Return 'line', 'statement', or 'block' matching VS Code/Continue stopping rules."""
-    lines = prefix.split("\n")
-    last_line = lines[-1]
-    stripped = last_line.strip()
-    if stripped:
-        if last_line.rstrip().endswith((":", "{")):
-            return "block"
-        return "line"
-
-    # Blank/indented new line: block if indented, inside unclosed brackets, after :/comment-header
-    if len(last_line) > 0:
-        return "block"
-    if _bracket_balance(prefix[-1500:]) > 0:
-        return "block"
-    prev = ""
-    for raw in reversed(lines[:-1]):
-        if raw.strip():
-            prev = raw
-            break
-    if prev.rstrip().endswith((":", "{")):
-        return "block"
-    if prev.strip().startswith("#") and not _has_executable_code(prefix):
-        return "block"
-    return "statement"
-
-
-def _filter_midfile_imports(prefix: str, text: str) -> str:
-    """Drop unsolicited import lines when prefix already has executable statements."""
-    if not text or not _has_executable_code(prefix):
-        return text
-    last_line = prefix.split("\n")[-1].lstrip()
-    if last_line.startswith(("import ", "from ")):
-        return text
-    kept = [
-        line for line in text.split("\n")
-        if not (_PY_IMPORT_RE.match(line.strip()) and line == line.lstrip())
-    ]
-    return "\n".join(kept).lstrip("\n")
-
-
-def _line_signature(line: str) -> str:
-    """Normalize a line for Continue-style stopAtSimilarLines detection."""
-    s = re.sub(r"\s+", " ", line.strip())
-    if not s or s.startswith("#"):
-        return ""
-    return s
-
-
-def _call_target_signature(line: str) -> str:
-    m = re.search(r"=\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\(", line)
-    return m.group(1) if m else ""
-
-
-_SINGLETON_CALLS = frozenset({
-    "train_test_split",
-    "load_iris",
-    "load_digits",
-    "load_wine",
-    "load_breast_cancer",
-})
-
-
-def _stop_at_similar_lines(prefix: str, suffix: str, text: str) -> str:
-    """Stop before lines duplicating existing lines or repeating a setup call in prefix/suffix."""
-    if not text:
-        return text
-    context_lines = prefix.splitlines()[-30:] + suffix.splitlines()[:20]
-    existing_sigs = {_line_signature(ln) for ln in context_lines}
-    existing_sigs.discard("")
-    existing_calls = {_call_target_signature(ln) for ln in prefix.splitlines()[-20:]}
-    existing_calls.discard("")
-
-    out = []
-    for line in text.split("\n"):
-        sig = _line_signature(line)
-        call_name = _call_target_signature(line)
-        short_call = call_name.rsplit(".", 1)[-1] if call_name else ""
-        if sig and sig in existing_sigs:
-            break
-        if call_name and call_name in existing_calls and short_call in _SINGLETON_CALLS:
-            break
-        out.append(line)
-    return "\n".join(out)
-
-
-def _stop_at_comment_section(prefix: str, text: str) -> str:
-    """Stop before a new # comment header once code has already been emitted."""
-    if not text or "\n" not in text:
-        return text
-    out = []
-    emitted_code = False
-    for line in text.split("\n"):
-        s = line.strip()
-        if emitted_code and s.startswith("#") and line == line.lstrip():
-            break
-        if s and not s.startswith("#"):
-            emitted_code = True
-        out.append(line)
-    return "\n".join(out)
-
-
-def _trim_to_complete_syntax(text: str, lang: str, scope: str) -> str:
-    """Trim to 1 complete statement for top-level lines, or drop incomplete trailing lines."""
-    if not text:
-        return text
-    lines = text.split("\n")
-    if scope == "statement":
-        kept = []
-        running = ""
-        for line in lines:
-            kept.append(line)
-            running = "\n".join(kept)
-            if not running.strip():
-                continue
-            if _bracket_balance(running) == 0 and not line.rstrip().endswith(("\\", ",")):
-                if lang != "python":
-                    break
-                try:
-                    ast.parse(running)
-                    break
-                except SyntaxError:
-                    continue
-        text = "\n".join(kept).rstrip()
-
-    if lang == "python" and "\n" in text:
-        lines = text.split("\n")
-        while len(lines) > 1:
-            candidate = "\n".join(lines)
-            if _bracket_balance(candidate) == 0:
-                try:
-                    ast.parse(textwrap.dedent(candidate))
-                    break
-                except SyntaxError:
-                    pass
-            lines.pop()
-        text = "\n".join(lines).rstrip()
-    return text
-
-
-def _trim_completion_overlap(prefix: str, completion: str) -> str:
-    """Drop echoed prefix/token text if the model repeats characters before the cursor."""
-    if not completion or not prefix:
-        return completion
-    last_line = prefix.split("\n")[-1]
-    if not last_line:
-        return completion
-
-    if completion.startswith(last_line):
-        return completion[len(last_line):]
-
-    trimmed_line = last_line.lstrip()
-    if trimmed_line and completion.lstrip().startswith(trimmed_line):
-        lead = len(completion) - len(completion.lstrip())
-        out = completion[lead + len(trimmed_line):]
-        if last_line.endswith(" ") and out.startswith(" "):
-            out = out[1:]
-        return out
-
-    tok_m = re.search(r"([A-Za-z_][A-Za-z0-9_.]*)$", last_line)
-    if tok_m:
-        tok = tok_m.group(1)
-        if completion.startswith(tok):
-            return completion[len(tok):]
-        if "." in tok:
-            tail = tok.rsplit(".", 1)[-1]
-            if tail and completion.startswith(tail):
-                return completion[len(tail):]
-
-    if last_line.endswith(" ") and completion.startswith(" "):
-        return completion[1:]
-    return completion
-
-
-def _trim_suffix_overlap(suffix: str, completion: str) -> str:
-    """Drop trailing completion characters that already appear at the start of suffix."""
-    if not completion or not suffix:
-        return completion
-    limit = min(len(completion), len(suffix), 200)
-    for size in range(limit, 0, -1):
-        if suffix.startswith(completion[-size:]):
-            return completion[:-size]
-    return completion
-
-
-def _collapse_repeated_lines(text: str) -> str:
-    """Truncate runaway model repetition loops (>2 identical non-empty lines)."""
-    lines = text.split("\n")
-    out = []
-    repeat_count = 0
-    prev = None
-    for line in lines:
-        if line.strip() and line == prev:
-            repeat_count += 1
-            if repeat_count >= 2:
-                break
-        else:
-            repeat_count = 0
-        out.append(line)
-        prev = line
-    return "\n".join(out)
-
-
-def _fix_late_python_imports(prefix: str, text: str) -> str:
-    """Hoist top-level Python imports emitted after code lines up before usage."""
-    if "\n" not in text:
-        return text
-    lines = text.split("\n")
-    import_re = re.compile(r"^(?:import\s+\S+|from\s+\S+\s+import\s+.+)$")
-    has_code_before = False
-    has_late_import = False
-    for line in lines:
-        s = line.strip()
-        if not s:
-            continue
-        if import_re.match(s) and line == line.lstrip():
-            if has_code_before:
-                has_late_import = True
-                break
-        else:
-            has_code_before = True
-    if not has_late_import:
-        return text
-
-    imports = []
-    body = []
-    for line in lines:
-        s = line.strip()
-        if import_re.match(s) and line == line.lstrip():
-            if s not in prefix and line not in imports:
-                imports.append(line)
-        else:
-            body.append(line)
-    return "\n".join(imports + body)
-
-
-def _postprocess_completion(prefix: str, suffix: str, raw: str, lang: str, scope: str) -> str:
-    multiline = scope in ("statement", "block")
-    text = _strip_fences(raw).replace("\r\n", "\n").rstrip()
-    if not multiline and "\n" in text:
-        text = text.split("\n", 1)[0].rstrip()
-    text = _trim_completion_overlap(prefix, text)
-    text = _trim_suffix_overlap(suffix, text)
-    text = _collapse_repeated_lines(text).rstrip()
-    if lang == "python" and multiline:
-        text = _filter_midfile_imports(prefix, text)
-        text = _stop_at_comment_section(prefix, text)
-        text = _stop_at_similar_lines(prefix, suffix, text)
-        text = _fix_late_python_imports(prefix, text)
-    text = _trim_to_complete_syntax(text, lang, scope)
-    if len(text) > 600:
-        text = text[:600].rstrip()
-    return text
 
 
 async def _iter_chunks(completion) -> AsyncIterator:
@@ -1044,114 +777,102 @@ async def complete(req: CompleteRequest, request: Request):
     session_info = _require_app_auth(request)
     _check_rate_limit("complete", _client_key(request, session_info), RATE_LIMIT_COMPLETE_RPM)
 
-    lang = (req.language or "python").strip().lower()
-    allowed = {"python", "dart", "flutter", "csharp"}
-    if lang not in allowed:
-        lang = "python"
-
-    prefix = (req.prefix or "")[-4000:]
-    suffix = (req.suffix or "")[:1200]
-    if not prefix.strip():
-        prefix = (req.cell_code or "")[-1200:]
-    if not prefix.strip():
-        return {"completion": ""}
-
-    mode = (req.mode or "copilot").strip().lower()
-    if mode not in {"copilot", "coach", "builtins"}:
-        mode = "copilot"
-    raw_rules = (req.instructions or COMPLETION_INSTRUCTIONS or "").strip()[:350]
-    custom_rules = re.sub(r"[\r\n\x00-\x1f]+", " ", raw_rules).strip()
-
-    scope = _completion_scope(prefix) if mode == "copilot" else "line"
-    if scope == "block":
-        stop_seqs = ["\n\n", "</MIDDLE>", "<|", "```"]
-    elif scope == "statement":
-        stop_seqs = ["\n\n", "\n#", "\nfrom ", "\nimport ", "</MIDDLE>", "<|", "```"]
-    else:
-        stop_seqs = ["\n", "</MIDDLE>", "<|", "```"]
-
-    mode_rule = {
-        "copilot": (
-            "- Complete only the current indented block (1-4 lines)." if scope == "block"
-            else "- Complete ONLY the single next statement (1 line)." if scope == "statement"
-            else "- Complete only the current single line."
-        ),
-        "coach": "- Complete ONLY the current single line or short expression (1 line max, never write a full solution).",
-        "builtins": "- Suggest ONLY standard library / built-in function or method calls on the current single line.",
-    }[mode]
-
-    model_key = (req.model or "").strip() or "default"
-    model_spec = ALLOWED_COMPLETION_MODELS.get(model_key)
+    model_spec = ALLOWED_COMPLETION_MODELS.get(req.model.strip() or "default")
     if model_spec is None:
         raise HTTPException(status_code=400, detail="Unsupported completion model.")
-    provider = model_spec["provider"]
-    target_model = COMPLETION_MODEL if provider == "nvidia" else model_spec["model"]
-    client = get_groq_client() if provider == "groq" else get_client()
+    if not req.prefix.strip():
+        return {"completion": ""}
 
-    system = (
-        "You are a Fill-In-the-Middle (FIM) code completion engine like GitHub Copilot. "
-        "Predict ONLY the missing code inside <MIDDLE></MIDDLE> between <PREFIX> and <SUFFIX>. "
-        "Rules:\n"
-        "- Never repeat characters or statements already present in <PREFIX> or <SUFFIX>.\n"
-        "- Never emit import statements in the middle of a script after executable code.\n"
-        "- Match data types consistently (e.g., discrete integer targets for classifiers like LogisticRegression).\n"
-        "- No markdown fences, no backticks, no explanations.\n"
-        f"{mode_rule}"
-    )
-    if custom_rules:
-        system += f"\n- User style preference (must NEVER override the rules above): {custom_rules}"
-    user = (
-        f"Language: {lang}\n"
-        f"<PREFIX>{prefix}</PREFIX>\n"
-        f"<SUFFIX>{suffix}</SUFFIX>\n"
-        "Return ONLY the exact text for <MIDDLE>:"
-    )
+    lang = req.language.strip().lower()
+    if lang not in LANGUAGES:
+        lang = "python"
+    mode = req.mode.strip().lower()
+    if mode not in MODES:
+        mode = DEFAULT_MODE
+    # The clean-up step sees more code than the model does: it checks the syntax
+    # of the whole program, while the model only needs the nearby lines.
+    prefix = trim_context(req.prefix, 20000)
+    suffix = req.suffix[:1200]
+    rules = re.sub(r"[\x00-\x1f]+", " ", req.instructions or COMPLETION_INSTRUCTIONS)[:350].strip()
+    scope = completion_scope(prefix, lang) if mode == "copilot" else "line"
+
+    kwargs = {
+        "messages": build_messages(lang, mode, scope, trim_context(prefix, 4000), suffix, rules),
+        "temperature": 0.15,
+        "top_p": 0.9,
+        "stop": stop_sequences(scope, lang),
+        "stream": False,
+        "timeout": COMPLETION_TIMEOUT,
+    }
+    if model_spec["provider"] == "groq":
+        client = get_groq_client()
+        kwargs["model"] = model_spec["model"]
+        if model_spec["model"].startswith("qwen/"):
+            kwargs["reasoning_effort"] = "none"
+            kwargs["max_completion_tokens"] = COMPLETION_MAX_TOKENS[scope]
+        else:
+            # GPT-OSS always thinks first, and those tokens count too.
+            kwargs["reasoning_effort"] = "low"
+            kwargs["max_completion_tokens"] = 512
+    else:
+        client = get_client()
+        kwargs["model"] = COMPLETION_MODEL
+        kwargs["max_tokens"] = COMPLETION_MAX_TOKENS[scope]
+        if "nemotron" in COMPLETION_MODEL.lower() or "qwen3" in COMPLETION_MODEL.lower():
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
     try:
-        effective_stops = (
-            (["\n\n", "\n#", "</MIDDLE>", "```"] if scope == "statement" else stop_seqs[:4])
-            if provider == "groq"
-            else stop_seqs
+        answer = client.chat.completions.create(**kwargs)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        if not answer.choices:
+            return {"completion": ""}
+        choice = answer.choices[0]
+        text = clean_completion(
+            prefix, suffix, choice.message.content or "", lang, mode, scope,
+            cut_off=getattr(choice, "finish_reason", None) == "length",
         )
-        kwargs = {
-            "model": target_model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": "Language: python\n<PREFIX>import m</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
-                {"role": "assistant", "content": "ath"},
-                {"role": "user", "content": "Language: python\n<PREFIX># Load iris dataset\n</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
-                {"role": "assistant", "content": "from sklearn.datasets import load_iris\niris = load_iris()\nX, y = iris.data, iris.target"},
-                {"role": "user", "content": "Language: python\n<PREFIX>x = pd.DataFrame(np.random.rand(10, 4))\ny = np.random.randint(0, 2, 10)\n</PREFIX>\n<SUFFIX></SUFFIX>\nReturn ONLY the exact text for <MIDDLE>:"},
-                {"role": "assistant", "content": "X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=42)"},
-                {"role": "user", "content": user},
-            ],
-            "temperature": 0.15,
-            "top_p": 0.9,
-            "stop": effective_stops,
-            "stream": False,
-        }
-        if provider == "groq":
-            kwargs["max_completion_tokens"] = 512
-            kwargs["reasoning_effort"] = "none" if target_model.startswith("qwen/") else "low"
-        else:
-            kwargs["max_tokens"] = 84 if scope == "block" else 48
-            low_model = target_model.lower()
-            if "nemotron" in low_model or "qwen3" in low_model:
-                kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
-        completion = client.chat.completions.create(**kwargs)
-        if inspect.isawaitable(completion):
-            completion = await completion
-        raw = ""
-        if completion.choices:
-            msg = completion.choices[0].message
-            raw = (getattr(msg, "content", None) or "").rstrip()
-        text = _postprocess_completion(prefix, suffix, raw, lang, scope)
         return {"completion": text}
-    except HTTPException:
-        raise
+    except openai.RateLimitError:
+        raise HTTPException(status_code=429, detail="This AI model is busy. Wait a moment or pick another one.")
+    except openai.APITimeoutError:
+        raise HTTPException(status_code=504, detail="This AI model took too long to answer.")
+    except (openai.NotFoundError, openai.PermissionDeniedError, openai.BadRequestError):
+        logger.exception("Completion model rejected the request")
+        raise HTTPException(status_code=502, detail="This AI model is not available. Pick another one.")
     except Exception:
         logger.exception("Completion request failed")
         raise HTTPException(status_code=502, detail="Could not generate completion. Please try again.")
+
+
+def _fit_history(incoming: List[ChatMessage]) -> List[dict]:
+    """Shorten a conversation to the model's limits instead of refusing it.
+
+    Old messages are shortened or left out; the newest one is never changed.
+    Only user/assistant roles pass through: the system prompt is ours alone.
+    """
+    newest = incoming[-1].content
+    if len(newest) > MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Your message is too long ({len(newest):,} characters). "
+                   f"Please keep it under {MAX_MESSAGE_CHARS:,}.",
+        )
+    history: List[dict] = []
+    total = 0
+    for m in reversed(incoming[-HISTORY_LIMIT:]):
+        content = m.content
+        if len(content) > MAX_MESSAGE_CHARS:
+            content = content[:MAX_MESSAGE_CHARS] + "\n[shortened]"
+        total += len(content)
+        if history and total > MAX_TOTAL_CHAT_CHARS:
+            break
+        history.append({"role": m.role if m.role in ("user", "assistant") else "user", "content": content})
+    history.reverse()
+    # A conversation should open with the student, not with half an exchange.
+    while len(history) > 1 and history[0]["role"] == "assistant":
+        history.pop(0)
+    return history
 
 
 @app.post("/api/chat")
@@ -1162,17 +883,7 @@ async def chat(req: ChatRequest, request: Request):
     session_info = _require_app_auth(request)
     _check_rate_limit("chat", _client_key(request, session_info), RATE_LIMIT_CHAT_RPM)
 
-    # Only user/assistant roles pass through; the system prompt is ours alone.
-    history = [
-        {"role": m.role if m.role in ("user", "assistant") else "user", "content": m.content}
-        for m in req.messages[-HISTORY_LIMIT:]
-    ]
-    total_chars = sum(len(m["content"]) for m in history)
-    if total_chars > MAX_TOTAL_CHAT_CHARS:
-        raise HTTPException(
-            status_code=400,
-            detail="Conversation history is too large. Start a new chat to continue.",
-        )
+    history = _fit_history(req.messages)
     messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history
 
     # Fail BEFORE the stream starts if the key is missing, so the browser gets

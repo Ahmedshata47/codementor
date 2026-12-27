@@ -154,6 +154,22 @@ results.append(check(
     want_absent=["print", "LEAK"],
 ))
 
+# 15. The result must not depend on how the text is split into chunks, and the
+#     text after a one-line fence must survive (regression)
+for name, text in [
+    ("mid-sentence", "Use this: ```print(1)``` ok?\nStep two: edge cases.\nStep three: test it.\n"),
+    ("start of line", "```sorted(x)``` returns a new list.\nNow the explanation.\n"),
+    ("no final newline", "Look: ```a=1``` and ```b=2``` then `len()` at the end"),
+    ("long markers", "Before\n````md\n```py\nLEAK\n```\n````\nAfter\n"),
+    ("closed at the end of a code line", "Before\n```py\nLEAK=1```\nAfter\n"),
+]:
+    whole = run([text])
+    same = all(run([text], chunk_size=n) == whole for n in range(1, 40))
+    results.append(check(f"same for every chunk size: {name}", "ok" if same else "differs", exact="ok"))
+    results.append(check(f"no code, no lost text: {name}", whole,
+                         want_contains=["removed a code block", text.rstrip().split("\n")[-1].split("``` ")[-1]],
+                         want_absent=["```", "LEAK", "print(1)", "sorted(x)", "a=1", "b=2"]))
+
 print()
 failed = sum(1 for r in results if not r)
 print(f"{len(results) - failed}/{len(results)} tests passed")

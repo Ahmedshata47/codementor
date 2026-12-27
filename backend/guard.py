@@ -1,14 +1,18 @@
 """
-Streaming guard that makes "never any code" enforceable at the wire level.
+Streaming guard that keeps fenced code blocks out of the coach's answers.
 
 The system prompt asks the model not to write code; this filter is the second
-line of defence: it removes fenced code blocks (``` ... ```) from the token
-stream AS IT ARRIVES, so nothing that slips past the prompt ever reaches the
-browser. Prose and inline function names in single backticks (`` `enumerate()` ``)
-pass through untouched — naming built-ins is the whole point of the app.
+line of defence: it removes fenced code blocks (``` ... ``` or ~~~ ... ~~~)
+from the token stream AS IT ARRIVES. Prose and inline function names in single
+backticks (`` `enumerate()` ``) pass through untouched — naming built-ins is
+the whole point of the app.
+
+What it does NOT catch: code written without a fence (plain indented lines).
+Only the system prompt covers that case, because guessing which plain lines are
+code would also delete good teaching text.
 """
 
-FENCE = "```"
+import re
 
 # Shown in place of a stripped block so the answer still reads naturally and
 # the user is reminded of the product's one rule.
@@ -17,21 +21,21 @@ PLACEHOLDER = (
     "Ask it to explain the idea in words instead.)*\n\n"
 )
 
+_MARKER_RE = re.compile(r"`{3,}|~{3,}")
+
 
 class CodeFenceFilter:
     """Line-buffered streaming filter.
 
     Feed it token chunks with ``feed()`` and send whatever it returns to the
-    client; call ``flush()`` once the upstream stream ends. Newlines force
-    decisions, so a fence marker split across chunks (``` then ```) is still
-    detected correctly.
+    client; call ``flush()`` once the upstream stream ends. Once a line contains
+    a fence marker, nothing more of that line is emitted until it is complete,
+    so the result is the same however the text is split into chunks.
     """
 
     def __init__(self) -> None:
-        self._buf = ""          # text seen so far on the current (unterminated) line
-        self._in_fence = False  # currently inside a ``` or ~~~ block
-        self._fence_marker = FENCE
-        self._fence_inline_close = False  # one-line/midline fence: close on next marker
+        self._buf = ""    # text seen so far on the current (unterminated) line
+        self._fence = ""  # the marker that opened the current block, or ""
 
     def feed(self, text: str) -> str:
         """Consume a chunk of streamed text; return the part safe to emit now."""
@@ -40,85 +44,58 @@ class CodeFenceFilter:
         while "\n" in self._buf:
             line, self._buf = self._buf.split("\n", 1)
             out.append(self._handle_line(line + "\n"))
-        # Flush a safe prefix early so streaming stays incremental, but keep
-        # a small tail to handle fence markers split across chunk boundaries.
-        safe_len = len(self._buf) - 2
-        if safe_len > 0:
-            if not self._in_fence and FENCE not in self._buf and "~~~" not in self._buf:
-                out.append(self._buf[:safe_len])
-                self._buf = self._buf[safe_len:]
+        if not self._fence and not _MARKER_RE.search(self._buf):
+            # Emit early so streaming stays smooth, but hold back trailing
+            # marker characters: the rest of a fence may be in the next chunk.
+            safe_len = len(self._buf.rstrip("`~"))
+            out.append(self._buf[:safe_len])
+            self._buf = self._buf[safe_len:]
         return "".join(out)
 
     def flush(self) -> str:
         """Decide what to do with the unterminated tail at end-of-stream."""
         tail, self._buf = self._buf, ""
-        if self._in_fence:
-            # Unterminated fence: everything still buffered belongs to it.
-            self._in_fence = False
+        if self._fence:
+            self._fence = ""
             return PLACEHOLDER
-        for marker in (FENCE, "~~~"):
-            if marker in tail:
-                # Stream ended mid-fence-opener (e.g. "Here: ```py" with no newline).
-                head, _, _rest = tail.partition(marker)
-                return head + PLACEHOLDER
-            if tail.lstrip().startswith(marker):
-                return PLACEHOLDER
-        return tail
+        out = self._handle_line(tail)
+        if self._fence:  # the stream ended right after an opening fence
+            self._fence = ""
+            out += PLACEHOLDER
+        return out
 
     def _handle_line(self, line: str) -> str:
-        out: list[str] = []
+        if self._fence:
+            if self._closes_block(line):
+                self._fence = ""
+                return PLACEHOLDER
+            return ""
+
+        out = []
         pos = 0
         while True:
-            if self._in_fence:
-                marker = self._fence_marker
-                idx = line.find(marker, pos)
-                if idx == -1:
-                    return "".join(out)
-                rest = line[idx + len(marker):]
-                if self._fence_inline_close:
-                    # One-line / mid-line fence: first next marker closes it.
-                    self._in_fence = False
-                    self._fence_inline_close = False
-                    self._fence_marker = FENCE
-                    out.append(PLACEHOLDER)
-                    pos = idx + len(marker)
-                    continue
-                # Block fence: close only on a standalone fence line.
-                if rest.strip() not in ("",):
-                    pos = idx + len(marker)
-                    continue
-                self._in_fence = False
-                self._fence_marker = FENCE
-                out.append(PLACEHOLDER)
-                return "".join(out)
-
-            idxs = [(line.find(FENCE, pos), FENCE), (line.find("~~~", pos), "~~~")]
-            idxs = [(i, m) for i, m in idxs if i != -1]
-            if not idxs:
+            opener = _MARKER_RE.search(line, pos)
+            if not opener:
                 out.append(line[pos:])
                 return "".join(out)
-            idx, marker = min(idxs, key=lambda x: (x[0], 0 if x[1] == FENCE else 1))
-            out.append(line[pos:idx])
-            # Standalone opener like ```python or ~~~: wait for a closing fence line.
-            if line[:idx].strip() == "":
-                self._in_fence = True
-                self._fence_marker = marker
-                self._fence_inline_close = False
+            out.append(line[pos:opener.start()])
+            closer = self._same_line_closer(line, opener)
+            if closer is None:
+                # No close on this line: everything up to the closing line is code.
+                self._fence = opener.group()
                 return "".join(out)
-            # Mid-line / one-line fence: scan for a same-line close.
-            close_idx = line.find(marker, idx + len(marker))
-            if close_idx != -1:
-                # one-line fence: drop content until closing marker, keep trailing prose
-                after = close_idx + len(marker)
-                self._in_fence = False
-                self._fence_marker = FENCE
-                self._fence_inline_close = False
-                out.append(PLACEHOLDER)
-                pos = after
-                continue
-            # No close on this line: treat as block fence until a standalone close line.
-            self._in_fence = True
-            self._fence_marker = marker
-            self._fence_inline_close = False
-            return "".join(out)
-        return "".join(out)
+            out.append(PLACEHOLDER)
+            pos = closer.end()
+
+    def _closes_block(self, line: str) -> bool:
+        """True if the line ends with a marker at least as long as the opener."""
+        text = line.rstrip()
+        mark = self._fence[0]
+        return len(text) - len(text.rstrip(mark)) >= len(self._fence)
+
+    @staticmethod
+    def _same_line_closer(line: str, opener):
+        for found in _MARKER_RE.finditer(line, opener.end()):
+            if found.group()[0] == opener.group()[0] and len(found.group()) >= len(opener.group()):
+                return found
+        return None
