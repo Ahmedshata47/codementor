@@ -37,8 +37,9 @@ never to NVIDIA directly.
 ## AI suggestions in the practice lab
 
 While a student types, the lab can suggest the next bit of code in grey.
-**Tab** accepts it, **→** accepts it when the hint list is open too, **Esc**
-hides it, and **Enter** always gives a new line. "AI rules" sets the style:
+**Tab** accepts it and **Esc** hides it. **Enter** picks the highlighted item of
+the hint list; when the word is already finished, or no list is open, it gives a
+new line. "AI rules" sets the style:
 
 | Style | What it suggests |
 | --- | --- |

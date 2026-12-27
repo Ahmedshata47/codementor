@@ -5,6 +5,7 @@ let practiceHintsEnabled = (() => {
 })();
 let suggestItems = [];
 let suggestIndex = 0;
+let suggestPicked = false; // chosen on purpose: with the arrow keys, or opened with Ctrl+Space
 let suggestPrefixLen = 0;
 let suggestMirror = null;
 let suggestRequestId = 0;
@@ -193,6 +194,9 @@ function resolveCompletionContext(text, caret, lang) {
   // Top-level completion: built-ins + user variables/functions + common modules (Python)
   const tokM = before.match(/(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)$/);
   const prefix = tokM ? tokM[1] : "";
+  if (lang === "python" && /^\s*(?:import|from)\s+[\w.]*$/.test(before.split("\n").pop())) {
+    return { mode: "global", prefix, pool: PYTHON_COMMON_MODULES, allowEmpty: false, expr: "" };
+  }
   const globals = BUILTIN_HINTS[lang] || [];
   const seen = new Set(globals.map((g) => g.name.toLowerCase()));
   const pool = globals.concat(defs.filter((d) => !seen.has(d.name.toLowerCase())));
@@ -327,6 +331,7 @@ function positionSuggest(caret, target = activeSuggestInput || practiceCode) {
 function hideSuggest() {
   suggestItems = [];
   suggestIndex = 0;
+  suggestPicked = false;
   suggestPrefixLen = 0;
   if (practiceSuggest) {
     practiceSuggest.classList.add("hidden");
@@ -391,8 +396,8 @@ function updateSuggestFooter() {
   if (!foot) return;
   const hasGhost = Boolean(ghostText && ghostInput === activeSuggestInput);
   foot.textContent = hasGhost
-    ? "Tab to insert • → for the AI suggestion • ↑↓ navigate • Esc close"
-    : "Tab to insert • ↑↓ to navigate • Esc to close";
+    ? "Enter to insert • Tab for the AI text • ↑↓ navigate • Esc close"
+    : "Enter to insert • ↑↓ to navigate • Esc to close";
 }
 
 function refreshSuggestSelection() {
@@ -469,8 +474,54 @@ function updateSuggest(allowEmpty = false, target = activeSuggestInput || practi
     return;
   }
   suggestIndex = 0;
+  suggestPicked = false;
   renderSuggest(items, ctx.prefix.length, target);
   if (practiceLang === "python") requestPythonCompletions(ctx, target, allowEmpty || ctx.allowEmpty);
+}
+
+const KEYWORDS = {
+  python: "and as assert async await break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield",
+  dart: "as async await break case catch class const continue default do else enum extends false final finally for if import in is late new null required return static super switch this throw true try var void while",
+  csharp: "as bool break case catch char class const continue default do double else enum false finally for foreach if in int is new null object out private protected public ref return static string struct switch this throw true try using var void while",
+};
+KEYWORDS.flutter = KEYWORDS.dart;
+
+// True if the end of this code is inside a comment or a string.
+function insideCommentOrText(code, lang) {
+  const comment = lang === "python" ? "#" : "//";
+  let quote = "";
+  for (let i = 0; i < code.length; i++) {
+    if (quote) {
+      if (code[i] === "\\") i += 1;
+      else if (code.startsWith(quote, i)) { i += quote.length - 1; quote = ""; }
+      else if (code[i] === "\n" && quote.length === 1) quote = "";
+    } else if (code.startsWith(comment, i)) {
+      i = code.indexOf("\n", i);
+      if (i === -1) return true;
+    } else if (code[i] === '"' || code[i] === "'") {
+      quote = code.startsWith(code[i].repeat(3), i) ? code[i].repeat(3) : code[i];
+      i += quote.length - 1;
+    }
+  }
+  return Boolean(quote);
+}
+
+// Enter picks the highlighted hint only while a word is still being typed. The
+// list also holds loose matches, so without this `y = x` + Enter gives `y = xml`.
+function enterPicksHint(target) {
+  if (suggestPicked) return true;
+  const before = getCodeContextBeforeCaret(target, target.selectionStart);
+  if (insideCommentOrText(before, practiceLang)) return false;
+  const word = (before.match(/[A-Za-z_][A-Za-z0-9_]*$/) || [""])[0];
+  if (!word) return true; // right after a dot
+  if (!suggestItems[suggestIndex].name.toLowerCase().startsWith(word.toLowerCase())) return false;
+  const earlier = before.slice(0, before.length - word.length);
+  const known = resolveCompletionContext(earlier, earlier.length, practiceLang).pool;
+  const finished =
+    KEYWORDS[practiceLang].split(" ").includes(word)
+    || known.concat(suggestItems).some((item) => item.name === word)
+    || new RegExp("\\b" + word + "\\b").test(earlier); // a name the student already used
+  return !finished;
 }
 
 function handleSuggestKeydown(e, target) {
@@ -482,22 +533,28 @@ function handleSuggestKeydown(e, target) {
       syncHintsToggle();
     }
     updateSuggest(true, target);
+    suggestPicked = suggestItems.length > 0;
     return true;
   }
   if (!suggestItems.length || activeSuggestInput !== target) return false;
   if (e.key === "ArrowDown") {
     e.preventDefault();
     suggestIndex = (suggestIndex + 1) % suggestItems.length;
+    suggestPicked = true;
     refreshSuggestSelection();
     return true;
   }
   if (e.key === "ArrowUp") {
     e.preventDefault();
     suggestIndex = (suggestIndex - 1 + suggestItems.length) % suggestItems.length;
+    suggestPicked = true;
     refreshSuggestSelection();
     return true;
   }
-  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+  const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing;
+  // Tab belongs to the AI text. Without any, it picks the hint as well.
+  const aiTextShown = Boolean(ghostText && ghostInput === target);
+  if (plain && ((e.key === "Enter" && enterPicksHint(target)) || (e.key === "Tab" && !aiTextShown))) {
     e.preventDefault();
     acceptSuggest(suggestIndex);
     return true;
@@ -698,9 +755,8 @@ function scheduleGhost(target) {
 function handleGhostKeydown(e, target) {
   if (!ghostText || ghostInput !== target) return false;
   const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
-  // Tab goes to the hint list first when it is open; → always takes the AI text.
-  // Enter is left alone on purpose: it must always give a new line.
-  if (plain && (e.key === "Tab" || e.key === "ArrowRight")) {
+  // Enter is left alone on purpose: it never inserts AI text.
+  if (plain && e.key === "Tab") {
     e.preventDefault();
     acceptGhost(target);
     return true;
@@ -850,7 +906,7 @@ function syncGhostRulesUi() {
   if (ghostInstructionsInput && ghostInstructionsInput.value !== ghostInstructions) {
     ghostInstructionsInput.value = ghostInstructions;
   }
-  if (ghostRulesHint) ghostRulesHint.textContent = ghostProblem || "Tab accepts a suggestion, Esc hides it";
+  if (ghostRulesHint) ghostRulesHint.textContent = ghostProblem || "Tab takes the AI text, Enter picks a hint";
   if (practiceRulesBtn) {
     const customized = usableGhostModel() !== "default" || ghostMode !== "coach" || Boolean(ghostInstructions.trim());
     practiceRulesBtn.textContent = customized ? "AI rules •" : "AI rules";
