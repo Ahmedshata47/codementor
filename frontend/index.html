@@ -102,7 +102,7 @@
           <button id="stop" class="stop hidden" type="button">■ Stop</button>
           <button id="send" class="send" type="button">Send</button>
         </div>
-        <p class="hint">Enter to send · Shift+Enter for a new line · Coaching only — code is filtered out server-side too.</p>
+        <p class="hint">Enter to send · Shift+Enter for a new line · Coaching only — code blocks are filtered out on the server too.</p>
       </div>
     </section>
   </div>
@@ -151,21 +151,19 @@
               <label class="rules-label" for="ghostModelSelect">Completion model</label>
               <select id="ghostModelSelect" class="rules-select">
                 <option value="default">Default (NVIDIA)</option>
-                <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Groq)</option>
-                <option value="openai/gpt-oss-20b">GPT-OSS 20B (Groq)</option>
-                <option value="openai/gpt-oss-120b">GPT-OSS 120B (Groq)</option>
               </select>
               <label class="rules-label" for="ghostModeSelect">Completion style</label>
               <select id="ghostModeSelect" class="rules-select">
-                <option value="copilot">Copilot (multi-line)</option>
                 <option value="coach">Coach (1 line only)</option>
                 <option value="builtins">Built-ins only</option>
+                <option value="copilot">Copilot (multi-line)</option>
+                <option value="off">Off</option>
               </select>
               <label class="rules-label" for="ghostInstructionsInput">Custom instruction</label>
               <textarea id="ghostInstructionsInput" class="rules-input" rows="2" maxlength="350"
                 placeholder="e.g. Keep code short, always import at top, prefer built-ins…"></textarea>
               <div class="rules-foot">
-                <span class="rules-hint">Applies to next inline completion</span>
+                <span class="rules-hint">Tab accepts a suggestion, Esc hides it</span>
                 <button id="ghostRulesReset" class="ghost rules-reset" type="button">Reset</button>
               </div>
             </div>
@@ -242,6 +240,15 @@
 
   <div id="practiceSandbox" class="practice-sandbox" aria-hidden="true"></div>
 
-  <script src="app.js"></script>
+  <!-- Plain scripts that share one scope: the order matters. -->
+  <script src="js/state.js"></script>
+  <script src="js/chat.js"></script>
+  <script src="js/practice.js"></script>
+  <script src="js/github.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/notebook.js"></script>
+  <script src="js/send.js"></script>
+  <script src="js/hint-data.js"></script>
+  <script src="js/completion.js"></script>
 </body>
 </html>

@@ -551,6 +551,15 @@ button.ghost:hover { border-color: var(--accent-bright); background: rgba(0,98,1
 }
 
 .md-h { font-size: 0.98em; }
+.md-code {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.bubble .md-code code { padding: 0; border: 0; background: none; white-space: pre; }
 
 .msg-actions {
   display: flex;

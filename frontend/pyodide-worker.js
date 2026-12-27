@@ -64,10 +64,6 @@ os.environ["MPLBACKEND"] = "Agg"
 
 __codementor_nb_ns = {"__name__": "__main__", "__file__": "notebook.py"}
 
-def __codementor_reset_nb():
-    __codementor_nb_ns.clear()
-    __codementor_nb_ns.update({"__name__": "__main__", "__file__": "notebook.py"})
-
 async def __codementor_run(source, keep_state=False, echo_expr=False):
     ns = __codementor_nb_ns if keep_state else {"__name__": "__main__", "__file__": "main.py"}
     tree = ast.parse(source, filename="<exec>", mode="exec")
@@ -289,17 +285,6 @@ function setInteractiveStdin(pyodide, sab) {
 
 self.onmessage = async (event) => {
   const { id, type, code, input, stdinSAB, args, keepState, echoExpr, expr, prefix } = event.data || {};
-  if (type === "reset") {
-    try {
-      if (initialized && runnerReady) {
-        const pyodide = await boot();
-        pyodide.runPython("__codementor_reset_nb()");
-      }
-      if (id) self.postMessage({ id, type: "reset-done" });
-    } catch (_) {}
-    return;
-  }
-
   if (type === "complete") {
     try {
       const pyodide = await boot();

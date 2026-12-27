@@ -31,6 +31,7 @@ The website combines:
 - Provides starter prompts to help students begin quickly.
 - Includes chat history, a new-chat action, and the Code Practice entry point.
 - Shows the signed-in user and sign-out control in the top bar.
+- Chats are stored in the browser, separately for each account. Signing out offers to delete them, for shared computers.
 
 **Main areas**
 - **Sidebar:** IEEE CS MNU identity, New Chat, Practice Code, saved chats, creator credit.
@@ -66,6 +67,11 @@ The website combines:
 - Runs Python practice in the browser.
 - When input is needed, the app prompts the user (no permanent input widget).
 - Suitable for quick algorithm and logic practice.
+- Typed code is saved in the browser for each account, so a refresh does not lose it.
+
+**AI suggestions**
+- Optional grey suggestions while typing: Tab accepts, Esc hides, Enter always gives a new line.
+- "AI rules" sets the style: Coach (one line, the default), Built-ins only, Copilot (multi-line) or Off.
 
 ---
 
@@ -75,6 +81,7 @@ The website combines:
 **What this page does**
 - Provides the same premium practice workspace for C#.
 - Runs C# code and shows program output/errors in the output panel.
+- C# runs on wandbox.org, an outside service, so the code and input are sent there. The page says so.
 - Handles console input through prompts when the program needs it.
 - Includes GitHub actions in the toolbar (Connect GitHub / Push when connected).
 

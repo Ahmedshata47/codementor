@@ -1,6 +1,6 @@
 """Mock backend for trying CodeMentor WITHOUT an NVIDIA API key.
 
-Serves the frontend/ folder and pretends to be /api/chat: it streams a canned
+Serves the frontend/ folder (no sign-in needed) and pretends to be /api/chat: it streams a canned
 reasoning + answer through the REAL CodeFenceFilter, so you can see exactly
 how the no-code guard behaves (the canned answer deliberately contains a
 fenced Python block — watch it get stripped and replaced by a note).
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 from fastapi import FastAPI, Request  # noqa: E402
-from fastapi.responses import StreamingResponse  # noqa: E402
+from fastapi.responses import RedirectResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from guard import CodeFenceFilter  # noqa: E402
@@ -66,6 +66,38 @@ CONTENT = (
 )
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def same_headers_as_vercel(request: Request, call_next):
+    # The Python lab needs these two for input() to work while a program runs.
+    response = await call_next(request)
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+    return response
+
+
+@app.middleware("http")
+async def use_this_server(request: Request, call_next):
+    # Without ?api=... the page would talk to the hosted backend instead.
+    if request.url.path == "/" and "api" not in request.query_params:
+        return RedirectResponse("/?api=/")
+    return await call_next(request)
+
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {
+        "google_client_id": "", "google_nonce": "", "require_auth": False,
+        "github_configured": False, "github_private_supported": False, "groq_configured": False,
+        "completion_models": [{"id": "default", "provider": "nvidia", "label": "Demo (fixed answer)"}],
+    }
+
+
+@app.post("/api/complete")
+async def complete(request: Request):
+    last_line = (await request.json())["prefix"].split("\n")[-1]
+    return {"completion": "" if last_line.strip() else "print('demo suggestion')"}
 
 
 def sse(obj):

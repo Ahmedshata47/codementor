@@ -10,8 +10,12 @@ import time
 from types import SimpleNamespace
 
 os.environ.setdefault("REQUIRE_AUTH", "0")
+os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 32
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import httpx  # noqa: E402
+import openai  # noqa: E402
 
 import main as backend  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -122,7 +126,7 @@ r = client.post("/api/complete", json={
     "language": "python",
     "prefix": "def add(a, b):\n",
     "suffix": "",
-    "cell_code": "def add(a, b):\n",
+    "mode": "copilot",
 })
 check("complete 200", r.status_code == 200)
 check("complete preserves indent & strips fences", r.json().get("completion") == "    return a + b", repr(r.json()))
@@ -162,7 +166,7 @@ backend.get_client = lambda: SimpleNamespace(
             content="iris = load_iris()\nX_train = train_test_split(X)\nfrom sklearn.model_selection import train_test_split"
         ))]
     ))))
-r = client.post("/api/complete", json={"language": "python", "prefix": "# Load dataset\n"})
+r = client.post("/api/complete", json={"language": "python", "prefix": "# Load dataset\n", "mode": "copilot"})
 check(
     "hoists late python import before usage",
     r.json().get("completion", "").startswith("from sklearn.model_selection import train_test_split\niris = load_iris()"),
@@ -207,6 +211,7 @@ backend.get_client = lambda: SimpleNamespace(
     ))))
 r = client.post("/api/complete", json={
     "language": "python",
+    "mode": "copilot",
     "prefix": "x = pd.DataFrame(np.random.rand(10, 4))\ntrain, test = train_test_split(x, test_size=0.2)\n",
 })
 check(
@@ -224,6 +229,7 @@ backend.get_client = lambda: SimpleNamespace(
     ))))
 r = client.post("/api/complete", json={
     "language": "python",
+    "mode": "copilot",
     "prefix": "x = [1, 2, 3]\ntrain, test = train_test_split(x, test_size=0.2)\n",
 })
 check("stopAtSimilarLines blocks duplicate train_test_split", r.json().get("completion") == "", repr(r.json()))
@@ -237,6 +243,7 @@ backend.get_client = lambda: SimpleNamespace(
     ))))
 r = client.post("/api/complete", json={
     "language": "python",
+    "mode": "copilot",
     "prefix": "def solve(nums):\n",
 })
 check(
@@ -347,16 +354,87 @@ try:
     me_after = client.get("/api/auth/me", headers={"Authorization": f"Bearer {sid}"})
     check("logout revokes session", me_after.status_code == 401)
 
-    # _sweep_sessions cleans expired _oauth_states
-    backend._oauth_states["expired-state"] = time.time() - 10
-    backend._sweep_sessions()
-    check("_sweep_sessions clears expired _oauth_states", "expired-state" not in backend._oauth_states)
+    # Sessions are signed: they survive a restart, and cannot be changed or forged
+    sid = backend._create_app_session("student@mnu.edu.eg", "Student")
+    auth = {"Authorization": f"Bearer {sid}"}
+    backend._gh_sessions.clear()
+    backend._spent_tokens.clear()  # what a restart does to the server's memory
+    check("session survives a restart", client.get("/api/auth/me", headers=auth).status_code == 200)
+    body, _, signature = sid.partition(".")
+    forged = backend._b64(json.dumps({"email": "student@mnu.edu.eg", "exp": time.time() + 99, "id": "x"}).encode())
+    for label, token in (("changed", f"{forged}.{signature}"), ("unsigned", forged), ("other type", backend._make_token("nonce", 60, email="student@mnu.edu.eg", name=""))):
+        r = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        check(f"{label} session token is refused", r.status_code == 401)
+    r = client.get("/api/auth/me", headers={"Authorization": "Bearer " + backend._make_token("session", -1, email="student@mnu.edu.eg", name="")})
+    check("expired session is refused", r.status_code == 401)
+    backend.ALLOWED_EMAILS = {"someone@else"}
+    check("taking an email off the list ends its session", client.get("/api/auth/me", headers=auth).status_code == 401)
+    backend.ALLOWED_EMAILS = {"student@mnu.edu.eg"}
 
-    # Chat total char cap rejects oversized history
+    # A Google token without our one-time code is refused on both routes
+    claims = {"iss": "https://accounts.google.com", "email": "student@mnu.edu.eg", "email_verified": True}
+    backend.id_token.verify_oauth2_token = lambda tok, req, aud: claims
+    check("google token without nonce refused", client.post("/api/auth/google", json={"credential": "t"}).status_code == 401)
+    r = client.post("/api/auth/google/callback", data={"credential": "t", "g_csrf_token": "x"}, follow_redirects=False)
+    check("google callback without nonce refused", "auth_error=" in r.headers["location"])
+
+    # Other people asking for login codes cannot cancel yours, and it comes back with the session
+    mine = client.get("/api/auth/config").json()["google_nonce"]
+    for _ in range(backend.MAX_STORE_ENTRIES + 10):
+        backend.auth_config()
+    claims["nonce"] = mine
+    r = client.post("/api/auth/google/callback", data={"credential": "t", "g_csrf_token": "x"}, follow_redirects=False)
+    check("login code survives a flood and is returned", r.headers["location"].endswith("&nonce=" + mine) and "#auth=" in r.headers["location"])
+
+    # GitHub login is tied to the browser that started it
+    orig_gh = (backend.GITHUB_CLIENT_ID, backend.GITHUB_CLIENT_SECRET)
+    backend.GITHUB_CLIENT_ID = backend.GITHUB_CLIENT_SECRET = "gh"
+    r = client.get("/auth/github/login", follow_redirects=False)
+    check("github login needs a browser code", "gh_error=" in r.headers["location"])
+    r = client.get("/auth/github/login?client=" + "a" * 24, follow_redirects=False)
+    state = r.headers["location"].split("state=")[1]
+    check("github state carries the browser code", backend._read_token("gh-state", state)["client"] == "a" * 24)
+    r = client.get("/auth/github/callback?code=c&state=made-up", follow_redirects=False)
+    check("github callback refuses a made-up state", "gh_error=" in r.headers["location"])
+    backend.GITHUB_CLIENT_ID, backend.GITHUB_CLIENT_SECRET = orig_gh
+
+    # Long chats are shortened, not refused
     backend.REQUIRE_AUTH = False
-    oversized = [{"role": "user", "content": "x" * 10000} for _ in range(7)]
-    r_big = client.post("/api/chat", json={"messages": oversized})
-    check("chat enforces total character cap", r_big.status_code == 400)
+    backend.get_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+
+    def sent(messages):
+        captured.clear()
+        r = client.post("/api/chat", json={"messages": messages})
+        return r, [m for m in captured.get("messages", []) if m["role"] != "system"]
+
+    r, msgs = sent([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "a" * 12001}, {"role": "user", "content": "more"}])
+    check("a long old answer is shortened", r.status_code == 200 and len(msgs) == 3 and msgs[1]["content"].endswith("[shortened]"))
+    r, msgs = sent([{"role": "user" if i % 2 == 0 else "assistant", "content": f"{i}:" + "x" * 9000} for i in range(9)])
+    check("a big chat keeps the newest messages",
+          r.status_code == 200 and msgs[-1]["content"].startswith("8:") and msgs[0]["role"] == "user"
+          and sum(len(m["content"]) for m in msgs) <= backend.MAX_TOTAL_CHAT_CHARS)
+    r, msgs = sent([{"role": "user", "content": "x"}] * 201)
+    check("201 messages are fine", r.status_code == 200 and len(msgs) == backend.HISTORY_LIMIT)
+    r, _ = sent([{"role": "user", "content": "x" * 12001}])
+    check("a too long new message gets a readable error", r.status_code == 400 and "too long" in r.json()["detail"])
+    backend.get_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_complete_create)))
+    r = client.post("/api/complete", json={"language": "python", "prefix": "x = 1\n" * 5000 + "def f(a, b):\n"})
+    asked = complete_captured["messages"][-1]["content"]
+    check("a long notebook gets a suggestion", r.status_code == 200 and r.json()["completion"] == "    return a + b", r.text)
+    check("only the nearby code is sent to the model", len(asked) < 4300 and "def f(a, b):" in asked)
+
+    # The student gets a useful message when the AI model fails
+    def failing(kind, code):
+        def create(**kwargs):
+            raise kind("secret-detail", response=httpx.Response(code, request=httpx.Request("POST", "http://x")), body=None)
+        return lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    for kind, code, want in ((openai.RateLimitError, 429, 429), (openai.NotFoundError, 404, 502)):
+        backend.get_client = failing(kind, code)
+        r = client.post("/api/complete", json={"language": "python", "prefix": "x = "})
+        check(f"model error {code} is explained", r.status_code == want and "AI model" in r.json()["detail"] and "secret" not in r.text)
 
     # 14. Completion model switcher (NVIDIA default vs Groq models + validation)
     r_bad_model = client.post("/api/complete", json={"language": "python", "prefix": "def f():\n", "model": "evil/model"})
@@ -389,6 +467,7 @@ try:
         repr(groq_captured),
     )
 
+    check("groq token limit follows the scope", groq_captured.get("max_completion_tokens") == 48)
     r_oss = client.post("/api/complete", json={"language": "python", "prefix": "# next line\n", "model": "openai/gpt-oss-20b"})
     check(
         "groq gpt-oss-20b uses reasoning_effort=low and <=4 stops",
